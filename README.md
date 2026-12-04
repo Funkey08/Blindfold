@@ -16,7 +16,7 @@ Blindfold is for anyone who reports a held-out metric: data scientists, students
 
 ## Setup and run
 
-Requirements: Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
+Requirements: Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
 
 ```bash
 git clone https://github.com/Funkey08/Blindfold.git
