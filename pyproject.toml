@@ -1,0 +1,39 @@
+[project]
+name = "blindfold"
+version = "0.1.0"
+description = "Find every path by which test data reaches training data, as graph paths in Relate by Neo4j."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Franco Miguel Valencia" }]
+requires-python = ">=3.10"
+dependencies = [
+    "relate-db==1.5.0",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scikit-learn>=1.4",
+]
+
+[project.scripts]
+blindfold = "blindfold.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.2", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/blindfold"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

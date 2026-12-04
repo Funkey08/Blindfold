@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# Data: raw downloads and scratch stores are rebuilt by `blindfold build`.
+# The committed audit store lives in data/<dataset>/ and is NOT ignored.
+data/raw/
+build/
+*.rl.tmp
+
+# Relate lock and writer files (directory and vault stores)
+.relate.lock
+.relate.writer
+
+# Secrets and local settings
+.env
+.claude/settings.local.json
+
+# OS
+.DS_Store
