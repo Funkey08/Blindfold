@@ -53,6 +53,15 @@ def _batched(db: relate.Connection, statement: str, rows: Sequence[dict]) -> Non
         db.execute(statement, {"rows": list(rows[start : start + BATCH])})
 
 
+def set_split(db: relate.Connection, split: Mapping[str, str]) -> None:
+    """Rewrite the `split` property of the given rows (row id -> 'train' or 'test')."""
+    _batched(
+        db,
+        "UNWIND $rows AS x MATCH (r:Row {id: x.id}) SET r.split = x.split",
+        [{"id": row, "split": side} for row, side in split.items()],
+    )
+
+
 def fingerprints(df: pd.DataFrame, features: Sequence[str]) -> pd.Series:
     """A hex digest of each row's feature values; equal digests mean identical features."""
     hashed = pd.util.hash_pandas_object(df[list(features)], index=False)
