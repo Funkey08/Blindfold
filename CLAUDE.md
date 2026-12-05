@@ -32,7 +32,7 @@ It is an entry for the Relate by Neo4j Hackathon on Devpost. Submissions close *
 
 ```bash
 uv sync                                  # .venv with Python 3.12 and pinned deps
-uv run pytest                            # 85 tests, about 35 s; addopts already has -q,
+uv run pytest                            # 93 tests, about 11 s; addopts already has -q,
                                          # so an extra -q hides the summary line
 uv run ruff check .                      # lint (line length 100)
 
@@ -46,6 +46,8 @@ uv run blindfold build diabetes          # download UCI data, build data/diabete
 uv run blindfold evaluate davis          # 5 seeds, both models (~3 min); results/davis.json
 uv run blindfold evaluate diabetes       # 5 seeds, both models (~5 min); results/diabetes.json
 uv run blindfold build csv FILE --id COL --entity COL [--entity COL] --label COL
+uv run blindfold mcp                     # MCP server over stdio (registered in .mcp.json)
+uv run python experiments/similar_kinases.py   # similar-kinase experiment (~4 min)
 ```
 
 ## Layout
@@ -63,11 +65,17 @@ src/blindfold/
                        (HistGradientBoosting on features) and "ids" (logistic regression on
                        one-hot entity ids); summarize
   show.py              leak_graph and render: neo4j-viz page via relate.viz.to_visualization_graph
-  cli.py               blindfold build | audit | explain | show | fix | evaluate
+  mcp_server.py        MCPServer (mcp 2.x) with audit_split, explain_row, audit_csv, fix_split,
+                       query_graph (read-only Cypher)
+  datasets/custom.py   load_csv, shared by `build csv` and the audit_csv tool
+  cli.py               blindfold build | audit | explain | show | fix | evaluate | mcp
 tests/                 pytest suite; conftest.py holds the toy graph (transitive leak), the
                        pair graph and the 6x6 drug-kinase grid
 results/               committed evaluation results (JSON)
 docs/                  GitHub Pages: index.html plus two pages written by `blindfold show`
+skills/blindfold/      agent skill: when to audit a split and how to report both scores
+experiments/           one-off experiments that write results/ (similar_kinases.py)
+.mcp.json              registers `uv run blindfold mcp` for Claude Code
 data/                  raw downloads (ignored) and audit stores (DAVIS committed)
 ```
 
@@ -85,7 +93,8 @@ data/                  raw downloads (ignored) and audit stores (DAVIS committed
 - UCI Diabetes, random 80/20 split: 8,462 of 20,354 test encounters (41.6% on seed 0, 41.7% over 5 seeds) share a patient with training. Every leak is direct (one entity kind). Gradient boosting: 0.676 ± 0.005 random against 0.671 ± 0.005 leak-free (+0.004, inside the seed spread). Identity-only model: 0.491 ± 0.006 against 0.500 (-0.009), and 0.537 on leaked rows. Leaked rows score lower than clean ones for boosting (0.575 against 0.697) because of case mix: on seed 0 their patients average 3.9 encounters against 1.1, and their 30-day readmission rate is 19.6% against 4.9%.
 - Native categorical splits overfit 700-level diagnosis codes. `MAX_CATEGORIES = 20` in `evaluate.py` matches a one-hot baseline (AUC 0.670 against 0.672 on seed 0).
 - Query cost on DAVIS: the two-hop leak pattern expands 1,835,339 (test row, entity, training row) triples and takes 5.9 s; each one-hop audit query takes 0.07 s, and `audit()` takes 0.24 s in process (2.8 s from the CLI).
-- DAVIS in this packaging has no mutant and wild-type pairs of the same kinase (only isoform families such as p38 alpha to delta), and no exact duplicate rows.
+- DAVIS in this packaging has no mutant and wild-type pairs of the same kinase, and no exact duplicate rows, but it has paralog families. With 3-mer count vectors and cosine >= 0.5, 99 of 379 kinases fall into 43 multi-member families (CAMK2A to G, RSK1 to 4, AKT1 to 3, JNK1 to 3, SRC/FYN/YES). In a scratch run over 10 seeds, a cold-kinase split that holds out whole families scores the same as one that holds out single kinases (AUC 0.842 against 0.840; 0.838 at cosine >= 0.4). Test kinases with a sibling in training score higher (0.899 against 0.827), but that is a subgroup comparison. `experiments/similar_kinases.py` reproduces this and writes `results/similar_kinases.json`.
+- Relate vectors: `vector(list, dim, INT8|FLOAT32)` properties cost about 19 bytes per element in a 1.5.0 store (379 kinases at 4,096 dimensions made a 30 MB file, with or without the index), and `vector.dimensions` stops at 4,096. Vector index scores and `vector.similarity.cosine` both return (1 + cosine) / 2. Index search returned the same top 5 as numpy for all 379 kinases.
 - Relate quirks: the Python package has no clone or compact call (use the `relate` CLI `clone` to compact a store). A Python writer locks a store against the CLI. Cosine similarity fails on an all-zero vector. Dataverse downloads redirect to a presigned S3 URL that Python's `urllib` re-encodes into a 403, so a loader must follow the redirect without re-quoting it. The neo4j-viz standalone page holds an empty placeholder JSON block before the real data block.
 
 ## Status
@@ -99,6 +108,8 @@ data/                  raw downloads (ignored) and audit stores (DAVIS committed
 - [x] Pair-input dataset (DAVIS) with deployment scenarios
 - [x] Interactive leak graphs (`blindfold show`) published on GitHub Pages
 - [x] DAVIS store committed
-- [ ] Similar-entity links from Relate vector search, and their effect on a cold-kinase split
-- [ ] Agent integration (Relate's read-only MCP server and a Blindfold skill)
+- [x] Similar-kinase experiment (no effect found, so no similarity links in the graph yet)
+- [x] Agent integration: Blindfold MCP server (five tools, tested in process and over stdio), `.mcp.json` and `skills/blindfold/SKILL.md`
+- [ ] Measured agent test: the same task with and without the Blindfold tools
+- [ ] Verify Relate's own MCP server (`relate serve --mcp stdio --database data/davis/blindfold.rl --read-only`) with the pinned CLI
 - [ ] Compacted diabetes store, demo video and Devpost write-up

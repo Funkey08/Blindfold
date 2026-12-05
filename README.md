@@ -81,7 +81,7 @@ RETURN [{label: 'Row', id: t.id, split: t.split}, {label: 'Entity', id: e.uid, k
 ORDER BY e.uid
 ```
 
-Longer shapes (test row, shared entity, copy, training row) cover leaks that run through duplicates. `blindfold show` returns the same neighborhood as Relate paths and hands them to `relate.viz.to_visualization_graph`, which Relate 1.5.0 ships for the Neo4j Visualization Library, to write a standalone interactive page.
+Longer shapes (test row, shared entity, copy, training row) cover leaks that run through duplicates. The MCP server runs the same queries for an agent, and its `query_graph` tool opens the store with `read_only=True`, so Relate itself refuses writes (`WriteOnReadOnlyAccessDatabase`). `blindfold show` returns the same neighborhood as Relate paths and hands them to `relate.viz.to_visualization_graph`, which Relate 1.5.0 ships for the Neo4j Visualization Library, to write a standalone interactive page.
 
 **The fix.** `fix` reads every `BELONGS_TO` link of the scenario's kinds and groups rows into connected components. When the components are small (patients), whole components move to the test set and no row is lost. When one component covers the data (in DAVIS, every pair is connected to every other through shared drugs and kinases), `fix` holds out whole entities of every kind instead, and discards the rows that would bridge test and training. It chooses where to cut each kind so that the most rows survive while the test share of the kept rows stays within 0.02 of the target, scoring every cut at once with cumulative histograms. Then it writes the split into a copy of the store and re-runs the audit, which must find zero leaks.
 
@@ -98,7 +98,7 @@ uv run blindfold explain "10074640|ABL1p"      # both paths from one test pair t
 uv run blindfold show "10074640|ABL1p"         # writes build/show-10074640_ABL1p.html
 uv run blindfold fix                           # writes build/leak_free_split.csv, then verifies it
 uv run blindfold fix --unseen drug             # new drugs only: no pair is discarded
-uv run pytest                                  # 85 tests, about 35 s
+uv run pytest                                  # 93 tests, about 15 s
 ```
 
 The next commands download the raw data (checksum-verified). `evaluate` trains both models on 5 seeds:
@@ -144,6 +144,34 @@ uv run blindfold audit --store data/mine/blindfold.rl --unseen patient_id
 ```
 
 Without `--split-column`, Blindfold audits the random 80/20 split that scikit-learn's `train_test_split` would make.
+
+## For coding agents
+
+Blindfold is also an MCP server, so a coding agent can audit its own split before it reports a score. Claude Code reads `.mcp.json` in this repository and asks before it starts the server. From any other project, register it once:
+
+```bash
+claude mcp add blindfold -- uv run --directory /path/to/Blindfold blindfold mcp
+```
+
+| Tool | What it does |
+|---|---|
+| `audit_csv` | builds a Relate store from the agent's own CSV and split, audits it, and returns the counts, a one-line summary, example paths and the store path |
+| `audit_split` | audits an existing store (the committed DAVIS store by default) |
+| `explain_row` | returns one path per shared entity for a test row |
+| `fix_split` | writes a leak-free split and verifies it on a copy of the store (`verified_leaks` must be 0) |
+| `query_graph` | runs Cypher on a store opened read-only, so Relate refuses any write |
+
+[`skills/blindfold/SKILL.md`](skills/blindfold/SKILL.md) tells an agent when to call these tools and to report both scores. On the committed DAVIS store, `audit_split` answers in 0.26 s (abridged):
+
+```json
+{
+  "summary": "5155 of 5155 test rows (100.0%) can reach the training set when drug and kinase must be new at test time",
+  "examples": [
+    "row 10074640|ABL1p (test) -> drug 10074640 -> row 10074640|AAK1 (train)",
+    "row 10074640|ABL1p (test) -> kinase ABL1p -> row 10113978|ABL1p (train)"
+  ]
+}
+```
 
 ## Results
 
