@@ -114,11 +114,25 @@ def test_evaluate_csv_writes_a_results_file(tmp_path, capsys):
     ])
     assert code == 0
     report = json.loads(out.read_text())
-    assert report["seeds"] == 2
     assert report["dataset"] == "memo"
-    assert report["model"]["params"]["max_iter"] == 40
+    assert report["unseen"] == ["group"]
+    assert set(report["models"]) == {"boosting", "ids"}
+    assert report["models"]["boosting"]["seeds"] == 2
+    assert report["models"]["boosting"]["params"]["max_iter"] == 40
     printed = capsys.readouterr().out
     assert "random row split" in printed and "leak-free split" in printed
+    assert "identity-only" in printed
+
+
+def test_evaluate_can_run_a_single_model(tmp_path):
+    csv, store = build_memo(tmp_path)
+    out = tmp_path / "ids.json"
+    code = main([
+        "evaluate", "csv", str(csv), *MEMO, "--store", str(store),
+        "--seeds", "1", "--model", "ids", "--out", str(out),
+    ])
+    assert code == 0
+    assert set(json.loads(out.read_text())["models"]) == {"ids"}
 
 
 def test_evaluate_refuses_a_store_built_from_other_data(tmp_path, capsys):
@@ -130,3 +144,48 @@ def test_evaluate_refuses_a_store_built_from_other_data(tmp_path, capsys):
     ])
     assert code == 2
     assert "different data" in capsys.readouterr().err
+
+
+def build_davis(tmp_path):
+    from tests.test_davis import HEADER, ROWS
+
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "davis.tab").write_text("\n".join([HEADER, *ROWS]) + "\n")
+    store = tmp_path / "davis.rl"
+    assert main(["build", "davis", "--raw", str(raw), "--out", str(store)]) == 0
+    return store
+
+
+def test_audit_reports_the_scenario_and_how_many_kinds_rows_share(tmp_path, capsys):
+    store = build_davis(tmp_path)
+    capsys.readouterr()
+    assert main(["audit", "--store", str(store)]) == 0
+    out = capsys.readouterr().out
+    assert "scenario: drug and kinase must be new at test time" in out
+    assert "2 kind(s): 1" in out
+    assert main(["audit", "--store", str(store), "--unseen", "drug"]) == 0
+    assert "scenario: drug must be new at test time" in capsys.readouterr().out
+
+
+def test_explain_prints_one_line_per_shared_entity(tmp_path, capsys):
+    from blindfold.graph import connect
+
+    store = build_davis(tmp_path)
+    with connect(store, read_only=True) as db:
+        row = db.execute("MATCH (r:Row {split: 'test'}) RETURN r.id AS id").single()["id"]
+    capsys.readouterr()
+    assert main(["explain", row, "--store", str(store)]) == 0
+    lines = [line for line in capsys.readouterr().out.splitlines() if "link(s)" in line]
+    assert len(lines) == 2
+    assert any("-> drug " in line for line in lines) and any("-> kinase " in line for line in lines)
+
+
+def test_fix_discards_bridging_pairs_and_verifies_zero_leaks(tmp_path, capsys):
+    store = build_davis(tmp_path)
+    out_csv = tmp_path / "split.csv"
+    capsys.readouterr()
+    assert main(["fix", "--store", str(store), "--out", str(out_csv), "--test-size", "0.5"]) == 0
+    printed = capsys.readouterr().out
+    assert "0 test rows can reach the training set" in printed
+    assert "discard" in set(pd.read_csv(out_csv)["split"])

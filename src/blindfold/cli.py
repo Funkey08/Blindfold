@@ -7,10 +7,11 @@ import dataclasses
 import datetime as dt
 import json
 import shutil
+import statistics
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pandas as pd
@@ -18,18 +19,25 @@ import relate
 import sklearn
 
 import blindfold
-from blindfold.audit import AuditReport, audit, explain, leak_free_split, row_components
-from blindfold.datasets import diabetes
-from blindfold.evaluate import MODEL_PARAMS, compare, summarize
+from blindfold.audit import AuditReport, audit, explain, leak_free_split, leaks, scenario
+from blindfold.datasets import davis, diabetes
+from blindfold.evaluate import ID_MODEL_PARAMS, MODEL_PARAMS, MODELS, compare, summarize
 from blindfold.graph import build_store, connect, set_split
 from blindfold.spec import DatasetSpec, prepare
 from blindfold.splits import DISCARD, TEST, TRAIN, random_split
 
 DEFAULT_STORE = Path("data/diabetes/blindfold.rl")
-DEFAULT_RAW = Path("data/raw/diabetes")
 DEFAULT_RESULTS = Path("results")
+MODEL_NAMES = {
+    "boosting": "gradient boosting on the features",
+    "ids": "identity-only logistic regression on one-hot entity ids",
+}
 
 Loaded = tuple[pd.DataFrame, DatasetSpec, dict[str, str] | None]
+
+
+def default_store(name: str) -> Path:
+    return Path("data") / name / "blindfold.rl"
 
 
 # Data sources shared by `build` and `evaluate` ------------------------------------------
@@ -59,6 +67,10 @@ def _load_diabetes(args: argparse.Namespace) -> Loaded:
     return diabetes.load(diabetes.fetch(args.raw)), diabetes.SPEC, None
 
 
+def _load_davis(args: argparse.Namespace) -> Loaded:
+    return davis.load(davis.fetch(args.raw)), davis.SPEC, None
+
+
 def _add_sources(command: argparse.ArgumentParser, handler) -> list[argparse.ArgumentParser]:
     sources = command.add_subparsers(dest="source", required=True)
     csv = sources.add_parser("csv", help="any CSV with a row id and entity columns")
@@ -68,10 +80,31 @@ def _add_sources(command: argparse.ArgumentParser, handler) -> list[argparse.Arg
     csv.add_argument("--label", help="target column (never used as a feature)")
     csv.add_argument("--drop", action="append", default=[], help="column to drop (repeatable)")
     csv.set_defaults(handler=handler, load=_load_csv)
-    dia = sources.add_parser("diabetes", help="UCI Diabetes 130-US (downloads once)")
-    dia.add_argument("--raw", type=Path, default=DEFAULT_RAW, help="download folder")
+    dia = sources.add_parser("diabetes", help="UCI Diabetes 130-US (downloads once, 3 MB)")
+    dia.add_argument("--raw", type=Path, default=Path("data/raw/diabetes"), help="download folder")
     dia.set_defaults(handler=handler, load=_load_diabetes)
-    return [csv, dia]
+    dav = sources.add_parser("davis", help="DAVIS drug and kinase binding (downloads once, 21 MB)")
+    dav.add_argument("--raw", type=Path, default=Path("data/raw/davis"), help="download folder")
+    dav.set_defaults(handler=handler, load=_load_davis)
+    return [csv, dia, dav]
+
+
+def _add_unseen(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--unseen",
+        action="append",
+        metavar="KIND",
+        help="entity kind that must be new at test time (repeatable; default: every kind)",
+    )
+
+
+def _missing_store(store: Path) -> int:
+    print(
+        f"No Blindfold store at {store}. Build one first with `blindfold build diabetes`, "
+        "`blindfold build davis` or `blindfold build csv ...`.",
+        file=sys.stderr,
+    )
+    return 2
 
 
 # Commands ---------------------------------------------------------------------------------
@@ -81,9 +114,10 @@ def _build(args: argparse.Namespace) -> int:
     df, spec, split = args.load(args)
     if split is None:
         split = random_split(df[spec.id_column].tolist(), args.test_size, args.seed)
-    stats = build_store(args.out, df, spec, split)
+    out = args.out or default_store(spec.name)
+    stats = build_store(out, df, spec, split)
     entities = ", ".join(f"{count} {kind}" for kind, count in stats.entities.items())
-    print(f"Built {args.out}: {stats.rows} rows ({stats.test_rows} test); entities: {entities}")
+    print(f"Built {out}: {stats.rows} rows ({stats.test_rows} test); entities: {entities}")
     return 0
 
 
@@ -151,54 +185,93 @@ def _fix(args: argparse.Namespace) -> int:
 
 
 def _print_evaluation(report: dict) -> None:
-    def auc(metric: str) -> str:
-        return f"AUC {report[metric]['mean']:.3f} ± {report[metric]['sd']:.3f}"
+    print(
+        f"Blindfold evaluation: {report['dataset']}; "
+        f"scenario: {' and '.join(report['unseen'])} must be new at test time"
+    )
+    for model, result in report["models"].items():
 
-    params = report["model"]["params"]
-    inflation = report["inflation"]
-    share = 100 * report["leaking_share"]["mean"]
-    print(
-        f"Blindfold evaluation: {report['dataset']}, {report['seeds']} seed(s), gradient boosting "
-        f"(max_iter {params['max_iter']}, learning_rate {params['learning_rate']})"
-    )
-    print(f"  random row split    {auc('random_auc')}   what train_test_split reports")
-    print(f"    test rows with a path to training ({share:.1f}%)  {auc('leaked_auc')}")
-    print(f"    test rows with no path to training        {auc('clean_auc')}")
-    print(f"  leak-free split     {auc('leak_free_auc')}   whole connected groups on one side")
-    print(
-        f"  inflation           {inflation['mean']:+.3f} "
-        f"(range {inflation['min']:+.3f} to {inflation['max']:+.3f} across seeds)"
-    )
+        def auc(metric: str, result: Mapping = result) -> str:
+            value = result[metric]
+            return "n/a" if value is None else f"AUC {value['mean']:.3f} ± {value['sd']:.3f}"
+
+        def mean_of(key: str, result: Mapping = result) -> float:
+            return statistics.fmean(seed[key] for seed in result["per_seed"])
+
+        share = result["leaking_share"]["mean"] if result["leaking_share"] else 0.0
+        inflation = result["inflation"]
+        print(f"  {MODEL_NAMES[model]}, {result['seeds']} seed(s)")
+        print(f"    random row split    {auc('random_auc')}   what train_test_split reports")
+        print(f"      test rows that leak ({100 * share:.1f}%)  {auc('leaked_auc')}")
+        print(f"      test rows that are clean      {auc('clean_auc')}")
+        print(
+            f"    leak-free split     {auc('leak_free_auc')}   on average "
+            f"{mean_of('leak_free_test_rows'):.0f} test, {mean_of('leak_free_train_rows'):.0f} "
+            f"train, {mean_of('leak_free_discarded'):.0f} discarded rows"
+        )
+        if inflation:
+            print(
+                f"    inflation           {inflation['mean']:+.3f} "
+                f"(range {inflation['min']:+.3f} to {inflation['max']:+.3f} across seeds)"
+            )
 
 
 def _evaluate(args: argparse.Namespace) -> int:
     df, spec, _ = args.load(args)
-    with connect(args.store, read_only=True) as db:
-        groups = row_components(db)
-    if set(groups) != set(df[spec.id_column]):
-        print(
-            f"The store at {args.store} was built from different data than {spec.name!r}. "
-            "Rebuild it with `blindfold build` first.",
-            file=sys.stderr,
-        )
-        return 2
-    params = {"max_iter": args.max_iter, "learning_rate": args.learning_rate}
-    results = compare(
-        df, spec, groups, seeds=range(args.seeds), test_size=args.test_size, model_params=params
-    )
-    report = {
-        "dataset": spec.name,
-        "rows": len(df),
-        "test_size": args.test_size,
-        "model": {"name": "HistGradientBoostingClassifier", "params": {**MODEL_PARAMS, **params}},
-        "versions": {
-            "blindfold": blindfold.__version__,
-            "relate": getattr(relate, "__version__", "unknown"),
-            "scikit-learn": sklearn.__version__,
-        },
-        "created": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        **summarize(results),
+    store = args.store or default_store(spec.name)
+    if not store.exists():
+        return _missing_store(store)
+    models = list(MODELS) if args.model == "both" else [args.model]
+    boosting = {"max_iter": args.max_iter, "learning_rate": args.learning_rate}
+    report: dict = {"dataset": spec.name, "rows": len(df), "test_size": args.test_size}
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "evaluate.rl"
+        shutil.copyfile(store, copy)
+        with connect(copy) as db:
+            rows = {r["id"] for r in db.execute("MATCH (r:Row) RETURN r.id AS id").fetchall()}
+            if rows != set(df[spec.id_column]):
+                print(
+                    f"The store at {store} was built from different data than {spec.name!r}. "
+                    "Rebuild it with `blindfold build` first.",
+                    file=sys.stderr,
+                )
+                return 2
+            kinds = scenario(db, args.unseen)
+            fair: dict[int, dict[str, str]] = {}
+            leaked: dict[frozenset, set[str]] = {}
+
+            def leak_free(seed: int) -> dict[str, str]:
+                if seed not in fair:
+                    fair[seed] = leak_free_split(db, args.test_size, seed, kinds)
+                return fair[seed]
+
+            def leaking(split: Mapping[str, str]) -> set[str]:
+                key = frozenset(row for row, side in split.items() if side == TEST)
+                if key not in leaked:
+                    set_split(db, split)
+                    leaked[key] = set(leaks(db, kinds))
+                return leaked[key]
+
+            report["unseen"] = kinds
+            report["models"] = {}
+            for model in models:
+                params = boosting if model == "boosting" else None
+                results = compare(
+                    df, spec, leak_free, leaking, seeds=range(args.seeds),
+                    test_size=args.test_size, model=model, model_params=params,
+                )
+                defaults = MODEL_PARAMS if model == "boosting" else ID_MODEL_PARAMS
+                report["models"][model] = {
+                    "description": MODEL_NAMES[model],
+                    "params": {**defaults, **(params or {})},
+                    **summarize(results),
+                }
+    report["versions"] = {
+        "blindfold": blindfold.__version__,
+        "relate": getattr(relate, "__version__", "unknown"),
+        "scikit-learn": sklearn.__version__,
     }
+    report["created"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     out = args.out or DEFAULT_RESULTS / f"{spec.name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
@@ -218,7 +291,7 @@ def parser() -> argparse.ArgumentParser:
     build_sources = _add_sources(build, _build)
     build_sources[0].add_argument("--split-column", help="existing column with train/test values")
     for sp in build_sources:
-        sp.add_argument("--out", type=Path, default=DEFAULT_STORE, help="store to write")
+        sp.add_argument("--out", type=Path, help="store to write (default data/<dataset>/)")
         sp.add_argument("--test-size", type=float, default=0.2)
         sp.add_argument("--seed", type=int, default=0)
 
@@ -227,7 +300,7 @@ def parser() -> argparse.ArgumentParser:
     aud.add_argument("--fail-on-leak", action="store_true", help="exit 1 if any row leaks")
     aud.set_defaults(handler=_audit)
 
-    exp = sub.add_parser("explain", help="show the path from a test row to training")
+    exp = sub.add_parser("explain", help="show the paths from a test row to training")
     exp.add_argument("row")
     exp.set_defaults(handler=_explain)
 
@@ -237,26 +310,22 @@ def parser() -> argparse.ArgumentParser:
     fix.add_argument("--seed", type=int, default=0)
     fix.set_defaults(handler=_fix)
 
+    for sp in (aud, exp, fix):
+        sp.add_argument("--store", type=Path, default=DEFAULT_STORE)
+        _add_unseen(sp)
+
     evaluate = sub.add_parser(
-        "evaluate", help="train one model on a random and on a leak-free split; compare AUC"
+        "evaluate", help="train the same model on a random and a leak-free split; compare AUC"
     )
-    evaluate_sources = _add_sources(evaluate, _evaluate)
-    for sp in evaluate_sources:
+    for sp in _add_sources(evaluate, _evaluate):
+        sp.add_argument("--store", type=Path, help="audit store (default data/<dataset>/)")
+        _add_unseen(sp)
+        sp.add_argument("--model", choices=[*MODELS, "both"], default="both")
         sp.add_argument("--seeds", type=int, default=5, help="number of seeds (0, 1, ...)")
         sp.add_argument("--test-size", type=float, default=0.2)
         sp.add_argument("--out", type=Path, help="results JSON (default results/<dataset>.json)")
         sp.add_argument("--max-iter", type=int, default=MODEL_PARAMS["max_iter"])
         sp.add_argument("--learning-rate", type=float, default=MODEL_PARAMS["learning_rate"])
-
-    for sp in (aud, exp, fix, *evaluate_sources):
-        sp.add_argument("--store", type=Path, default=DEFAULT_STORE)
-    for sp in (aud, exp, fix):
-        sp.add_argument(
-            "--unseen",
-            action="append",
-            metavar="KIND",
-            help="entity kind that must be new at test time (repeatable; default: every kind)",
-        )
     return p
 
 
@@ -264,12 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     store = getattr(args, "store", None)
     if store is not None and not Path(store).exists():
-        print(
-            f"No Blindfold store at {store}. Build one first with "
-            "`blindfold build diabetes` or `blindfold build csv ...`.",
-            file=sys.stderr,
-        )
-        return 2
+        return _missing_store(store)
     return args.handler(args)
 
 
