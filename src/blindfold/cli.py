@@ -1,4 +1,4 @@
-"""Command line interface: `blindfold build | audit | explain | fix | evaluate`."""
+"""Command line interface: `blindfold build | audit | explain | show | fix | evaluate`."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from blindfold.audit import AuditReport, audit, explain, leak_free_split, leaks,
 from blindfold.datasets import davis, diabetes
 from blindfold.evaluate import ID_MODEL_PARAMS, MODEL_PARAMS, MODELS, compare, summarize
 from blindfold.graph import build_store, connect, set_split
+from blindfold.show import render
 from blindfold.spec import DatasetSpec, prepare
 from blindfold.splits import DISCARD, TEST, TRAIN, random_split
 
@@ -161,6 +162,17 @@ def _explain(args: argparse.Namespace) -> int:
         print(f"row {args.row} is clean: no path reaches the training set")
     for path in paths:
         print(f"{path.hops} link(s): {path.describe()}")
+    return 0
+
+
+def _show(args: argparse.Namespace) -> int:
+    with connect(args.store, read_only=True) as db:
+        page = render(db, args.row, args.unseen, args.context)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in args.row)
+    out = args.out or Path("build") / f"show-{safe}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page)
+    print(f"Wrote {out}: open it in a browser to explore the graph")
     return 0
 
 
@@ -304,13 +316,19 @@ def parser() -> argparse.ArgumentParser:
     exp.add_argument("row")
     exp.set_defaults(handler=_explain)
 
+    show = sub.add_parser("show", help="draw a row's leak as an interactive HTML graph")
+    show.add_argument("row")
+    show.add_argument("--context", type=int, default=8, help="other rows to draw per entity")
+    show.add_argument("--out", type=Path, help="HTML file (default build/show-<row>.html)")
+    show.set_defaults(handler=_show)
+
     fix = sub.add_parser("fix", help="write a leak-free split and verify it on a copy")
     fix.add_argument("--out", type=Path, default=Path("leak_free_split.csv"))
     fix.add_argument("--test-size", type=float, default=0.2)
     fix.add_argument("--seed", type=int, default=0)
     fix.set_defaults(handler=_fix)
 
-    for sp in (aud, exp, fix):
+    for sp in (aud, exp, show, fix):
         sp.add_argument("--store", type=Path, default=DEFAULT_STORE)
         _add_unseen(sp)
 
