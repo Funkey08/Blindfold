@@ -96,6 +96,7 @@ def _explain(args: argparse.Namespace) -> int:
 def _fix(args: argparse.Namespace) -> int:
     with connect(args.store, read_only=True) as db:
         split = leak_free_split(db, test_size=args.test_size, seed=args.seed)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(sorted(split.items()), columns=["row", "split"]).to_csv(args.out, index=False)
     test_rows = sum(1 for side in split.values() if side == TEST)
     print(f"Wrote {args.out}: {test_rows} of {len(split)} rows in test, whole groups only")
@@ -156,6 +157,14 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    store = getattr(args, "store", None)
+    if store is not None and not Path(store).exists():
+        print(
+            f"No Blindfold store at {store}. Build one first with "
+            "`blindfold build diabetes` or `blindfold build csv ...`.",
+            file=sys.stderr,
+        )
+        return 2
     return args.handler(args)
 
 

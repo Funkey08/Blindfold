@@ -66,6 +66,18 @@ def test_fix_writes_a_split_and_verifies_it_on_a_copy(tmp_path, capsys):
     assert store.read_bytes() == before
 
 
+def test_fix_creates_the_output_directory(tmp_path):
+    store = build_toy(tmp_path)
+    out_csv = tmp_path / "nested" / "split.csv"
+    assert main(["fix", "--store", str(store), "--out", str(out_csv)]) == 0
+    assert out_csv.exists()
+
+
+def test_a_missing_store_explains_how_to_build_one(tmp_path, capsys):
+    assert main(["audit", "--store", str(tmp_path / "missing.rl")]) == 2
+    assert "blindfold build" in capsys.readouterr().err
+
+
 def test_build_diabetes_uses_an_already_downloaded_csv(tmp_path, capsys):
     from tests.test_diabetes import HEADER, ROWS
 
