@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import pandas as pd
 
@@ -189,3 +190,15 @@ def test_fix_discards_bridging_pairs_and_verifies_zero_leaks(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "0 test rows can reach the training set" in printed
     assert "discard" in set(pd.read_csv(out_csv)["split"])
+
+
+def test_commands_default_to_the_committed_davis_store(pair_store, tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    (repo / "data" / "davis").mkdir(parents=True)
+    shutil.copyfile(pair_store, repo / "data" / "davis" / "blindfold.rl")
+    monkeypatch.chdir(repo)
+    assert main(["audit"]) == 0
+    assert "data/davis/blindfold.rl" in capsys.readouterr().out
+    assert main(["fix"]) == 0
+    assert (repo / "build" / "leak_free_split.csv").exists()
+    assert not (repo / "leak_free_split.csv").exists()

@@ -27,7 +27,7 @@ from blindfold.show import render
 from blindfold.spec import DatasetSpec, prepare
 from blindfold.splits import DISCARD, TEST, TRAIN, random_split
 
-DEFAULT_STORE = Path("data/diabetes/blindfold.rl")
+DEFAULT_STORE = Path("data/davis/blindfold.rl")
 DEFAULT_RESULTS = Path("results")
 MODEL_NAMES = {
     "boosting": "gradient boosting on the features",
@@ -323,7 +323,7 @@ def parser() -> argparse.ArgumentParser:
     show.set_defaults(handler=_show)
 
     fix = sub.add_parser("fix", help="write a leak-free split and verify it on a copy")
-    fix.add_argument("--out", type=Path, default=Path("leak_free_split.csv"))
+    fix.add_argument("--out", type=Path, default=Path("build/leak_free_split.csv"))
     fix.add_argument("--test-size", type=float, default=0.2)
     fix.add_argument("--seed", type=int, default=0)
     fix.set_defaults(handler=_fix)
