@@ -8,7 +8,7 @@ from collections.abc import Hashable, Iterable, Mapping, Sequence
 import numpy as np
 from sklearn.model_selection import train_test_split
 
-TRAIN, TEST = "train", "test"
+TRAIN, TEST, DISCARD = "train", "test", "discard"
 
 
 def random_split(ids: Sequence[str], test_size: float = 0.2, seed: int = 0) -> dict[str, str]:

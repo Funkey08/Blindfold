@@ -9,6 +9,7 @@ import json
 import shutil
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from blindfold.datasets import diabetes
 from blindfold.evaluate import MODEL_PARAMS, compare, summarize
 from blindfold.graph import build_store, connect, set_split
 from blindfold.spec import DatasetSpec, prepare
-from blindfold.splits import TEST, TRAIN, random_split
+from blindfold.splits import DISCARD, TEST, TRAIN, random_split
 
 DEFAULT_STORE = Path("data/diabetes/blindfold.rl")
 DEFAULT_RAW = Path("data/raw/diabetes")
@@ -89,19 +90,29 @@ def _build(args: argparse.Namespace) -> int:
 def _print_report(report: AuditReport, store: Path) -> None:
     pct = f"{100 * report.leaking_share:.1f}%"
     print(f"Blindfold audit: {report.dataset} ({store})")
+    print(f"  scenario: {' and '.join(report.unseen)} must be new at test time")
     print(
         f"  leaking: {report.leaking} of {report.test_rows} test rows ({pct}) "
         "can reach the training set"
     )
-    for kind, count in sorted(report.by_kind.items(), key=lambda kv: -kv[1]):
-        print(f"    direct, through a shared {kind}: {count}")
-    print(f"    transitive, only through other test rows: {report.transitive}")
+    for kind in [*report.unseen, "fingerprint"]:
+        if kind in report.by_kind:
+            what = f"a shared {kind}"
+            if kind == "fingerprint":
+                what = "an exact copy of a training row"
+            print(f"    direct, through {what}: {report.by_kind[kind]}")
+    print(f"    transitive, through a duplicate: {report.transitive}")
+    if len(report.unseen) > 1:
+        classes = ", ".join(f"{n} kind(s): {count}" for n, count in report.shared.items())
+        print(f"  test rows by kinds shared with training: {classes}")
     print(f"  clean: {report.clean} test rows have no path to the training set")
+    if report.discarded:
+        print(f"  discarded: {report.discarded} rows are in neither split")
 
 
 def _audit(args: argparse.Namespace) -> int:
     with connect(args.store, read_only=True) as db:
-        report = audit(db)
+        report = audit(db, args.unseen)
     if args.json:
         print(json.dumps({**dataclasses.asdict(report), "leaking_share": report.leaking_share}))
     else:
@@ -111,27 +122,30 @@ def _audit(args: argparse.Namespace) -> int:
 
 def _explain(args: argparse.Namespace) -> int:
     with connect(args.store, read_only=True) as db:
-        path = explain(db, args.row)
-    if path is None:
+        paths = explain(db, args.row, args.unseen)
+    if not paths:
         print(f"row {args.row} is clean: no path reaches the training set")
-    else:
+    for path in paths:
         print(f"{path.hops} link(s): {path.describe()}")
     return 0
 
 
 def _fix(args: argparse.Namespace) -> int:
     with connect(args.store, read_only=True) as db:
-        split = leak_free_split(db, test_size=args.test_size, seed=args.seed)
+        split = leak_free_split(db, args.test_size, args.seed, args.unseen)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(sorted(split.items()), columns=["row", "split"]).to_csv(args.out, index=False)
-    test_rows = sum(1 for side in split.values() if side == TEST)
-    print(f"Wrote {args.out}: {test_rows} of {len(split)} rows in test, whole groups only")
+    counts = Counter(split.values())
+    print(
+        f"Wrote {args.out}: {counts[TEST]} test, {counts[TRAIN]} train and "
+        f"{counts[DISCARD]} discarded rows, out of {len(split)}"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "verify.rl"
         shutil.copyfile(args.store, copy)
         with connect(copy) as db:
             set_split(db, split)
-            report = audit(db)
+            report = audit(db, args.unseen)
     print(f"Verified on a copy: {report.leaking} test rows can reach the training set")
     return 0
 
@@ -236,6 +250,13 @@ def parser() -> argparse.ArgumentParser:
 
     for sp in (aud, exp, fix, *evaluate_sources):
         sp.add_argument("--store", type=Path, default=DEFAULT_STORE)
+    for sp in (aud, exp, fix):
+        sp.add_argument(
+            "--unseen",
+            action="append",
+            metavar="KIND",
+            help="entity kind that must be new at test time (repeatable; default: every kind)",
+        )
     return p
 
 

@@ -1,65 +1,140 @@
-"""Leak audit: which test rows can reach the training set, and by which path.
+"""Leak audit: which test rows can reach the training set, and through what.
 
-A test row "leaks" when a chain of links connects it to a training row. A link is
-a shared entity (the same patient, or identical features) or a near-duplicate
-edge. One link is a direct leak; two or more links through other test rows is a
-transitive leak, which a pairwise ID check never sees.
+A deployment scenario names the entity kinds that must be new at test time: new
+patients, new drugs, new kinases, or several at once. By default every entity kind
+in the store must be new. A test row leaks when
+
+* one of its own entities of a scenario kind also belongs to a training row
+  (a direct leak through that kind),
+* it is an exact copy of a training row: the same feature fingerprint
+  (a direct leak through "fingerprint"), or
+* it is a copy of a row whose entities are in training, or it shares an entity
+  with a copy of a training row (a transitive leak).
+
+Sharing an entity with another *test* row is not a leak on its own. A model learns
+nothing about a drug, a patient or a kinase from rows it never trains on, so chains
+of shared entities only carry a leak through duplicates, which are the same record.
+Rows whose split is "discard" are neither trained on nor tested.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import relate
 
-from blindfold.graph import BATCH
-from blindfold.splits import TEST, TRAIN, components, grouped_split
+from blindfold.graph import BATCH, FINGERPRINT
+from blindfold.splits import DISCARD, TEST, TRAIN, components, grouped_split
 
-MAX_LINKS = 6
+DUPLICATE_KINDS = [FINGERPRINT]
 
-_DIRECT = """
-MATCH (t:Row {split: 'test'})-[:BELONGS_TO]->(e:Entity)<-[:BELONGS_TO]-(:Row {split: 'train'})
-RETURN DISTINCT e.kind AS kind, t.id AS id
+_TRAIN_ENTITIES = """
+MATCH (r:Row {split: 'train'})-[:BELONGS_TO]->(e:Entity)
+WHERE e.kind IN $kinds
+RETURN DISTINCT e.uid AS uid
 """
 
-_DIRECT_NEAR = """
-MATCH (t:Row {split: 'test'})-[:NEAR]-(:Row {split: 'train'})
-RETURN DISTINCT t.id AS id
+# Rows outside training that are exact copies of a training row.
+_COPIES_OF_TRAIN = """
+MATCH (f:Entity) WHERE f.kind IN $dup
+MATCH (f)<-[:BELONGS_TO]-(:Row {split: 'train'})
+MATCH (f)<-[:BELONGS_TO]-(c:Row) WHERE c.split <> 'train'
+RETURN DISTINCT c.id AS id, c.split AS split
 """
 
-_NEIGHBORS = """
+# Copies of each test row that are not in training themselves.
+_TEST_COPIES = """
+MATCH (f:Entity) WHERE f.kind IN $dup
+MATCH (f)<-[:BELONGS_TO]-(t:Row {split: 'test'})
+MATCH (f)<-[:BELONGS_TO]-(c:Row) WHERE c.id <> t.id AND c.split <> 'train'
+RETURN t.id AS id, c.id AS copy
+"""
+
+_TEST_MEMBERSHIPS = """
+MATCH (t:Row {split: 'test'})-[:BELONGS_TO]->(e:Entity)
+WHERE e.kind IN $kinds
+RETURN t.id AS id, e.uid AS uid, e.kind AS kind
+"""
+
+_MEMBERSHIPS_OF = """
 UNWIND $ids AS id
-MATCH (:Row {id: id})-[:BELONGS_TO]->(:Entity)<-[:BELONGS_TO]-(b:Row)
-RETURN DISTINCT b.id AS id
-UNION
-UNWIND $ids AS id
-MATCH (:Row {id: id})-[:NEAR]-(b:Row)
-RETURN DISTINCT b.id AS id
+MATCH (r:Row {id: id})-[:BELONGS_TO]->(e:Entity)
+WHERE e.kind IN $kinds
+RETURN r.id AS id, e.uid AS uid
 """
 
-_EXPLAIN = f"""
-MATCH p = ANY SHORTEST
-  (t:Row {{id: $id}})-[:BELONGS_TO|NEAR]-{{1,{2 * MAX_LINKS}}}(:Row {{split: 'train'}})
-RETURN [n IN nodes(p) | labels(n)[0]] AS labels,
-       [n IN nodes(p) | coalesce(n.id, n.uid)] AS ids,
-       [n IN nodes(p) | n.split] AS splits,
-       [n IN nodes(p) | n.kind] AS kinds,
-       [n IN nodes(p) | n.key] AS keys,
-       [r IN relationships(p) | type(r)] AS rels
+_ROW = "{label: 'Row', id: {v}.id, split: {v}.split}"
+_ENTITY = "{label: 'Entity', id: {v}.uid, kind: {v}.kind, key: {v}.key}"
+
+
+def _row(v: str) -> str:
+    return _ROW.replace("{v}", v)
+
+
+def _entity(v: str) -> str:
+    return _ENTITY.replace("{v}", v)
+
+
+# Explanations, tried in order. Each returns whole paths as lists of node maps.
+_EXPLAIN_DIRECT = f"""
+MATCH (t:Row {{id: $id}})-[:BELONGS_TO]->(e:Entity)<-[:BELONGS_TO]-(r:Row {{split: 'train'}})
+WHERE e.kind IN $kinds OR e.kind IN $dup
+WITH t, e, min(r.id) AS rid
+MATCH (r:Row {{id: rid}})
+RETURN [{_row('t')}, {_entity('e')}, {_row('r')}] AS path
+ORDER BY e.uid
 """
+
+_EXPLAIN_VIA_COPY_OF_TRAIN = f"""
+MATCH (t:Row {{id: $id}})-[:BELONGS_TO]->(e:Entity)<-[:BELONGS_TO]-(c:Row)
+      -[:BELONGS_TO]->(f:Entity)<-[:BELONGS_TO]-(r:Row {{split: 'train'}})
+WHERE e.kind IN $kinds AND f.kind IN $dup AND c.id <> t.id
+RETURN [{_row('t')}, {_entity('e')}, {_row('c')}, {_entity('f')}, {_row('r')}] AS path
+LIMIT 1
+"""
+
+_EXPLAIN_VIA_OWN_COPY = f"""
+MATCH (t:Row {{id: $id}})-[:BELONGS_TO]->(f:Entity)<-[:BELONGS_TO]-(c:Row)
+      -[:BELONGS_TO]->(e:Entity)<-[:BELONGS_TO]-(r:Row {{split: 'train'}})
+WHERE f.kind IN $dup AND e.kind IN $kinds AND c.id <> t.id
+RETURN [{_row('t')}, {_entity('f')}, {_row('c')}, {_entity('e')}, {_row('r')}] AS path
+LIMIT 1
+"""
+
+_EXPLAIN_VIA_BOTH_COPIES = f"""
+MATCH (t:Row {{id: $id}})-[:BELONGS_TO]->(f:Entity)<-[:BELONGS_TO]-(c:Row)
+      -[:BELONGS_TO]->(e:Entity)<-[:BELONGS_TO]-(c2:Row)
+      -[:BELONGS_TO]->(f2:Entity)<-[:BELONGS_TO]-(r:Row {{split: 'train'}})
+WHERE f.kind IN $dup AND f2.kind IN $dup AND e.kind IN $kinds AND c.id <> t.id AND c2.id <> c.id
+RETURN [{_row('t')}, {_entity('f')}, {_row('c')}, {_entity('e')}, {_row('c2')},
+        {_entity('f2')}, {_row('r')}] AS path
+LIMIT 1
+"""
+
+
+@dataclass(frozen=True)
+class Leak:
+    """How one test row reaches training.
+
+    `kinds` are the kinds it shares directly with a training row ("fingerprint" when
+    it is an exact copy of one). A transitive leak has no direct kinds.
+    """
+
+    kinds: frozenset[str]
+    transitive: bool = False
 
 
 @dataclass
 class Path:
-    """One explained leak: alternating nodes and the relationship types between them."""
+    """One explained leak: the nodes from the test row to a training row."""
 
     nodes: list[dict]
-    rels: list[str]
 
     @property
     def hops(self) -> int:
-        """Row-to-row links on the path (a shared entity or a near-duplicate edge)."""
+        """Row-to-row links on the path."""
         return sum(1 for node in self.nodes if node["label"] == "Row") - 1
 
     def describe(self) -> str:
@@ -77,123 +152,175 @@ class Path:
 class AuditReport:
     dataset: str
     rows: int
+    unseen: list[str]
     test_rows: int
+    train_rows: int
+    discarded: int
     leaking: int
     transitive: int
     clean: int
     by_kind: dict[str, int] = field(default_factory=dict)
-    max_hops: int = 0
+    shared: dict[int, int] = field(default_factory=dict)
 
     @property
     def leaking_share(self) -> float:
         return self.leaking / self.test_rows if self.test_rows else 0.0
 
 
-def _ids(db: relate.Connection, query: str, **params) -> list[str]:
-    return [row["id"] for row in db.execute(query, params).fetchall()]
+def entity_kinds(db: relate.Connection) -> list[str]:
+    """The store's entity kinds in dataset order, without duplicate fingerprints."""
+    meta = db.execute("MATCH (d:Dataset) RETURN d.entity_kinds AS kinds").fetchall()
+    if meta and meta[0]["kinds"] is not None:
+        return [kind for kind in meta[0]["kinds"] if kind not in DUPLICATE_KINDS]
+    found = db.execute("MATCH (e:Entity) RETURN DISTINCT e.kind AS kind").fetchall()
+    return sorted(r["kind"] for r in found if r["kind"] not in DUPLICATE_KINDS)
 
 
-def direct_leaks(db: relate.Connection) -> dict[str, set[str]]:
-    """Test rows linked to a training row in one step, grouped by the kind of link."""
-    leaks: dict[str, set[str]] = {}
-    for row in db.execute(_DIRECT).fetchall():
-        leaks.setdefault(row["kind"], set()).add(row["id"])
-    near = set(_ids(db, _DIRECT_NEAR))
-    if near:
-        leaks["near"] = near
-    return leaks
+def scenario(db: relate.Connection, unseen: Sequence[str] | None = None) -> list[str]:
+    """The entity kinds that must be new at test time (all kinds by default)."""
+    kinds = entity_kinds(db)
+    if unseen is None:
+        return kinds
+    unknown = [kind for kind in unseen if kind not in kinds]
+    if unknown:
+        raise ValueError(f"unknown entity kind(s) {unknown}; this store has {kinds}")
+    return list(dict.fromkeys(unseen))
 
 
-def _neighbors(db: relate.Connection, ids: Iterable[str]) -> set[str]:
+def _batched_rows(db: relate.Connection, query: str, ids: Iterable[str], **params) -> list[dict]:
     ids = sorted(ids)
-    found: set[str] = set()
+    out: list[dict] = []
     for start in range(0, len(ids), BATCH):
-        found.update(_ids(db, _NEIGHBORS, ids=ids[start : start + BATCH]))
+        out += db.execute(query, {**params, "ids": ids[start : start + BATCH]}).fetchall()
+    return out
+
+
+def leaks(db: relate.Connection, unseen: Sequence[str] | None = None) -> dict[str, Leak]:
+    """Every leaking test row in the store's current split, and how it leaks."""
+    kinds = scenario(db, unseen)
+    params = {"kinds": kinds, "dup": DUPLICATE_KINDS}
+    seen_direct = {r["uid"] for r in db.execute(_TRAIN_ENTITIES, params).fetchall()}
+    copies_of_train = db.execute(_COPIES_OF_TRAIN, params).fetchall()
+    copied_test = {r["id"] for r in copies_of_train if r["split"] == TEST}
+    seen_via_copy = {
+        r["uid"] for r in _batched_rows(db, _MEMBERSHIPS_OF, [c["id"] for c in copies_of_train],
+                                        kinds=kinds)
+    } - seen_direct
+
+    entities: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for r in db.execute(_TEST_MEMBERSHIPS, params).fetchall():
+        entities[r["id"]].append((r["uid"], r["kind"]))
+    test_copies: dict[str, set[str]] = defaultdict(set)
+    for r in db.execute(_TEST_COPIES, params).fetchall():
+        test_copies[r["id"]].add(r["copy"])
+    copy_entities: dict[str, set[str]] = defaultdict(set)
+    copy_ids = {c for copies in test_copies.values() for c in copies}
+    for r in _batched_rows(db, _MEMBERSHIPS_OF, copy_ids, kinds=kinds):
+        copy_entities[r["id"]].add(r["uid"])
+
+    seen = seen_direct | seen_via_copy
+    found: dict[str, Leak] = {}
+    for row in set(entities) | copied_test | set(test_copies):
+        direct = {kind for uid, kind in entities.get(row, []) if uid in seen_direct}
+        if row in copied_test:
+            direct.add(FINGERPRINT)
+        if direct:
+            found[row] = Leak(frozenset(direct))
+            continue
+        through_entity = any(uid in seen_via_copy for uid, _ in entities.get(row, []))
+        through_copy = any(copy_entities[c] & seen for c in test_copies.get(row, ()))
+        if through_entity or through_copy:
+            found[row] = Leak(frozenset(), transitive=True)
     return found
 
 
-def hops_to_train(db: relate.Connection) -> dict[str, int]:
-    """Breadth-first search outward from the training set over the graph's links.
-
-    Returns, for every test row that can reach a training row, the smallest
-    number of row-to-row links on such a path. Clean test rows are absent.
-    """
-    train = set(_ids(db, "MATCH (r:Row {split: 'train'}) RETURN r.id AS id"))
-    seen, frontier, hops, level = set(train), train, {}, 0
-    while frontier:
-        level += 1
-        reached = _neighbors(db, frontier) - seen
-        seen |= reached
-        hops.update(dict.fromkeys(reached, level))
-        frontier = reached
-    return hops
-
-
-def audit(db: relate.Connection) -> AuditReport:
+def audit(db: relate.Connection, unseen: Sequence[str] | None = None) -> AuditReport:
     """Count direct, transitive and clean test rows in the store's current split."""
+    kinds = scenario(db, unseen)
     meta = db.execute("MATCH (d:Dataset) RETURN d.name AS name, d.rows AS rows").fetchall()
-    test_rows = len(_ids(db, "MATCH (r:Row {split: 'test'}) RETURN r.id AS id"))
-    hops = hops_to_train(db)
-    direct = direct_leaks(db)
+    sides = {
+        r["split"]: r["n"]
+        for r in db.execute("MATCH (r:Row) RETURN r.split AS split, count(*) AS n").fetchall()
+    }
+    found = leaks(db, kinds)
+    by_kind: dict[str, int] = {}
+    shared = dict.fromkeys(range(len(kinds), -1, -1), 0)
+    for leak in found.values():
+        for kind in leak.kinds:
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+        shared[len(leak.kinds - {FINGERPRINT})] += 1
+    test_rows = sides.get(TEST, 0)
+    shared[0] += test_rows - len(found)
     return AuditReport(
         dataset=meta[0]["name"] if meta else "unknown",
-        rows=meta[0]["rows"] if meta else 0,
+        rows=meta[0]["rows"] if meta else sum(sides.values()),
+        unseen=kinds,
         test_rows=test_rows,
-        leaking=len(hops),
-        transitive=sum(1 for h in hops.values() if h >= 2),
-        clean=test_rows - len(hops),
-        by_kind={kind: len(rows) for kind, rows in direct.items()},
-        max_hops=max(hops.values(), default=0),
+        train_rows=sides.get(TRAIN, 0),
+        discarded=sides.get(DISCARD, 0),
+        leaking=len(found),
+        transitive=sum(1 for leak in found.values() if leak.transitive),
+        clean=test_rows - len(found),
+        by_kind=by_kind,
+        shared=shared,
     )
 
 
-def explain(db: relate.Connection, row_id: str) -> Path | None:
-    """The shortest path from a test row to any training row, or None if it is clean."""
+def explain(
+    db: relate.Connection, row_id: str, unseen: Sequence[str] | None = None
+) -> list[Path]:
+    """Paths from a test row to training: one per shared entity, or the copy chain.
+
+    Returns an empty list when the row is clean.
+    """
     found = db.execute("MATCH (r:Row {id: $id}) RETURN r.split AS split", {"id": row_id})
     found = found.fetchall()
     if not found:
         raise KeyError(f"no row with id {row_id!r}")
     if found[0]["split"] != TEST:
         raise ValueError(f"row {row_id!r} is not a test row")
-    rows = db.execute(_EXPLAIN, {"id": row_id}).fetchall()
-    if not rows:
-        return None
-    r = rows[0]
-    nodes = [
-        {"label": lab, "id": i, "split": s, "kind": k, "key": key}
-        for lab, i, s, k, key in zip(
-            r["labels"], r["ids"], r["splits"], r["kinds"], r["keys"], strict=True
-        )
-    ]
-    return Path(nodes=nodes, rels=list(r["rels"]))
+    params = {"id": row_id, "kinds": scenario(db, unseen), "dup": DUPLICATE_KINDS}
+    for query in (
+        _EXPLAIN_DIRECT,
+        _EXPLAIN_VIA_COPY_OF_TRAIN,
+        _EXPLAIN_VIA_OWN_COPY,
+        _EXPLAIN_VIA_BOTH_COPIES,
+    ):
+        paths = [Path(nodes=list(r["path"])) for r in db.execute(query, params).fetchall()]
+        if paths:
+            return paths
+    return []
 
 
-def row_components(db: relate.Connection) -> dict[str, int]:
-    """Number every row by its connected group: rows joined by any chain of links share one.
-
-    Links are shared entities and near-duplicate edges. Two rows in the same group
-    are connected by some path, so a leak-free split must keep each group whole.
-    """
-    rows = _ids(db, "MATCH (r:Row) RETURN r.id AS id")
+def _links(db: relate.Connection, kinds: Sequence[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    rows = [r["id"] for r in db.execute("MATCH (r:Row) RETURN r.id AS id").fetchall()]
     links = [
         (m["row"], m["uid"])
         for m in db.execute(
-            "MATCH (r:Row)-[:BELONGS_TO]->(e:Entity) RETURN r.id AS row, e.uid AS uid"
+            "MATCH (r:Row)-[:BELONGS_TO]->(e:Entity) WHERE e.kind IN $kinds "
+            "RETURN r.id AS row, e.uid AS uid",
+            {"kinds": [*kinds, *DUPLICATE_KINDS]},
         ).fetchall()
     ]
-    links += [
-        (n["a"], n["b"])
-        for n in db.execute("MATCH (a:Row)-[:NEAR]->(b:Row) RETURN a.id AS a, b.id AS b").fetchall()
-    ]
+    return rows, links
+
+
+def row_components(db: relate.Connection, unseen: Sequence[str] | None = None) -> dict[str, int]:
+    """Number every row by its connected group under the scenario's links.
+
+    Rows are linked through shared entities of the scenario kinds and through
+    duplicates. A split that keeps every group whole cannot leak.
+    """
+    rows, links = _links(db, scenario(db, unseen))
     component = components(rows, links)
     return {row: component[row] for row in rows}
 
 
-def leak_free_split(db: relate.Connection, test_size: float = 0.2, seed: int = 0) -> dict[str, str]:
-    """A split that keeps every connected group of rows on one side.
-
-    Whole groups go to test, so no path can join a test row to a training row.
-    """
-    split = grouped_split(row_components(db), test_size=test_size, seed=seed)
-    assert set(split.values()) <= {TRAIN, TEST}
-    return split
+def leak_free_split(
+    db: relate.Connection,
+    test_size: float = 0.2,
+    seed: int = 0,
+    unseen: Sequence[str] | None = None,
+) -> dict[str, str]:
+    """A split that keeps every connected group of rows on one side."""
+    return grouped_split(row_components(db, unseen), test_size=test_size, seed=seed)
