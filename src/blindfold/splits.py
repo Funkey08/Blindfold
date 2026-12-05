@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 from collections import Counter
 from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 
@@ -99,7 +98,9 @@ def partition_split(
     iso_test = isolated & (rng.random(len(keys)) < test_size)
     iso_train = isolated & ~iso_test
     per_kind = {1: 201, 2: 41, 3: 13}.get(len(kinds), 7)
-    grids = [np.linspace(0, 1, min(len(index[kind]), per_kind) + 1) for kind in kinds]
+    cuts = [min(len(index[kind]), per_kind) for kind in kinds]
+    shape = tuple(c + 1 for c in cuts)
+    linked = ~isolated
 
     best_key, best = None, None
     for _ in range(restarts):
@@ -110,17 +111,45 @@ def partition_split(
             on = kind_idx == k
             np.minimum.at(lo, (unit_idx[on], k), rank[entity_idx[on]])
             np.maximum.at(hi, (unit_idx[on], k), rank[entity_idx[on]])
-        for cut in itertools.product(*grids):
-            cut = np.asarray(cut)
-            test = (hi < cut).all(axis=1) & ~isolated | iso_test
-            train = (lo >= cut).all(axis=1) & ~isolated | iso_train
-            t, r = weight[test].sum(), weight[train].sum()
-            if t == 0 or r == 0:
-                continue
-            gap = abs(t / (t + r) - test_size)
-            key = (0, -(t + r), gap) if gap <= tolerance else (1, gap, -(t + r))
-            if best_key is None or key < best_key:
-                best_key, best = key, (test, train)
+        # Cut j of kind k sits at j / cuts[k]. A unit is tested at cut vector j when every
+        # j_k >= first_k (its highest rank is below the cut) and trained on when every
+        # j_k <= last_k (its lowest rank is at or above it). Histograms of first and last,
+        # summed cumulatively along every axis, give the counts for all cuts at once.
+        first = np.zeros((len(keys), len(kinds)), dtype=int)
+        last = np.zeros((len(keys), len(kinds)), dtype=int)
+        for k, c in enumerate(cuts):
+            has = np.isfinite(hi[:, k])
+            first[:, k] = np.where(has, np.floor(np.where(has, hi[:, k], 0) * c) + 1, 0)
+            last[:, k] = np.where(has, np.floor(np.where(has, lo[:, k], 0) * c), c)
+        tested = np.zeros(shape)
+        trained = np.zeros(shape)
+        np.add.at(tested, tuple(first[linked].T), weight[linked])
+        np.add.at(trained, tuple(last[linked].T), weight[linked])
+        for axis in range(len(kinds)):
+            tested = np.cumsum(tested, axis=axis)
+            trained = np.flip(np.cumsum(np.flip(trained, axis), axis=axis), axis)
+        tested += weight[iso_test].sum()
+        trained += weight[iso_train].sum()
+
+        kept = tested + trained
+        valid = (tested > 0) & (trained > 0)
+        gap = np.abs(np.divide(tested, kept, out=np.zeros(shape), where=kept > 0) - test_size)
+        within = valid & (gap <= tolerance)
+        if within.any():
+            top = kept[within].max()
+            cell = np.unravel_index(np.argmin(np.where(within & (kept == top), gap, np.inf)), shape)
+            key = (0, -top, gap[cell])
+        elif valid.any():
+            low = gap[valid].min()
+            cell = np.unravel_index(np.argmax(np.where(valid & (gap == low), kept, -1)), shape)
+            key = (1, low, -kept[cell])
+        else:
+            continue
+        if best_key is None or key < best_key:
+            chosen = np.array(cell)
+            test = (first <= chosen).all(axis=1) & linked | iso_test
+            train = (last >= chosen).all(axis=1) & linked | iso_train
+            best_key, best = key, (test, train)
     if best is None:
         return dict.fromkeys(keys, TRAIN)
     test, train = best
