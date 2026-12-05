@@ -19,14 +19,21 @@ Rows whose split is "discard" are neither trained on nor tested.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import relate
 
 from blindfold.graph import BATCH, FINGERPRINT
-from blindfold.splits import DISCARD, TEST, TRAIN, components, grouped_split
+from blindfold.splits import (
+    DISCARD,
+    TEST,
+    TRAIN,
+    components,
+    grouped_split,
+    partition_split,
+)
 
 DUPLICATE_KINDS = [FINGERPRINT]
 
@@ -292,13 +299,16 @@ def explain(
     return []
 
 
-def _links(db: relate.Connection, kinds: Sequence[str]) -> tuple[list[str], list[tuple[str, str]]]:
+def _links(
+    db: relate.Connection, kinds: Sequence[str]
+) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """All row ids, and (row, entity uid, kind) links for the kinds plus duplicates."""
     rows = [r["id"] for r in db.execute("MATCH (r:Row) RETURN r.id AS id").fetchall()]
     links = [
-        (m["row"], m["uid"])
+        (m["row"], m["uid"], m["kind"])
         for m in db.execute(
             "MATCH (r:Row)-[:BELONGS_TO]->(e:Entity) WHERE e.kind IN $kinds "
-            "RETURN r.id AS row, e.uid AS uid",
+            "RETURN r.id AS row, e.uid AS uid, e.kind AS kind",
             {"kinds": [*kinds, *DUPLICATE_KINDS]},
         ).fetchall()
     ]
@@ -312,7 +322,7 @@ def row_components(db: relate.Connection, unseen: Sequence[str] | None = None) -
     duplicates. A split that keeps every group whole cannot leak.
     """
     rows, links = _links(db, scenario(db, unseen))
-    component = components(rows, links)
+    component = components(rows, [(row, uid) for row, uid, _ in links])
     return {row: component[row] for row in rows}
 
 
@@ -322,5 +332,27 @@ def leak_free_split(
     seed: int = 0,
     unseen: Sequence[str] | None = None,
 ) -> dict[str, str]:
-    """A split that keeps every connected group of rows on one side."""
-    return grouped_split(row_components(db, unseen), test_size=test_size, seed=seed)
+    """A split in which no test row can reach the training set.
+
+    When the scenario's links leave groups small enough, whole groups go to test and
+    no row is lost. When one group covers too much of the data (in drug and kinase
+    pairs, every pair is connected to every other), whole entities of each kind are
+    held out instead, and the rows that would bridge the two sides are discarded.
+    """
+    kinds = scenario(db, unseen)
+    rows, links = _links(db, kinds)
+    component = components(rows, [(row, uid) for row, uid, _ in links])
+    split = grouped_split({row: component[row] for row in rows}, test_size=test_size, seed=seed)
+    if sum(1 for side in split.values() if side == TEST) >= 0.9 * test_size * len(rows):
+        return split
+
+    copies = [(row, uid) for row, uid, kind in links if kind in DUPLICATE_KINDS]
+    duplicates = components(rows, copies)
+    unit_of = {row: duplicates[row] for row in rows}
+    members: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for row, uid, kind in links:
+        if kind not in DUPLICATE_KINDS:
+            members[unit_of[row]][kind].add(uid)
+    units = {unit: members.get(unit, {}) for unit in set(unit_of.values())}
+    sides = partition_split(units, Counter(unit_of.values()), test_size=test_size, seed=seed)
+    return {row: sides[unit_of[row]] for row in rows}
