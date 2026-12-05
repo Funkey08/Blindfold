@@ -4,21 +4,21 @@ Guidance for coding agents (Claude Code, Codex, Hermes) working in this reposito
 
 ## What Blindfold is
 
-Blindfold audits a train/test split before you trust a test score. It loads the rows of a dataset, the entities they belong to (for example the patient behind each hospital encounter) and their duplicate links into a Relate graph, then finds every path by which a test row reaches the training set. Each finding comes back as the path itself, so a person or a coding agent can see why a score may be inflated, how to fix the split, and (with `evaluate`) how much the leak actually moves the score.
+Blindfold audits a train/test split before you trust a test score. It loads the rows of a dataset and the entities they belong to (the patient behind a hospital encounter, the drug and the kinase behind a binding measurement, exact copies) into a Relate graph, then finds every test row that can reach the training set under a deployment scenario (the entity kinds that must be new at test time). Each finding comes back as a path, `fix` writes a split with no paths, and `evaluate` measures how much the leak actually moves the score.
 
 It is an entry for the Relate by Neo4j Hackathon on Devpost. Submissions close **Friday, December 11, 2026 at 6:00 PM PST**. Judges score Relate and connected context 30, functionality 25, usefulness 20, documentation and reproducibility 15, creativity 10, and they must be able to clone, run and explore the project without asking anything.
 
 ## Hard rules
 
-- Pin `relate-db==1.5.0` (and `@relate/relate-wasm@1.5.0` for any web page). Never build a committed store with a newer or unreleased Relate, because older binaries cannot open newer stores.
-- The core path (`build`, `audit`, `explain`, `fix`, `evaluate`) must work with no API key. Any LLM feature is optional, reads its key from the environment, and ships a `.env.example`. Never commit a key.
-- Stores are ignored by git during development (`data/**/*.rl`). Once the graph model is frozen, force-add one compacted store per dataset (`git add -f`) and keep it under 100 MB. Judges load stores into memory, and RAM use is about ten times the file size.
+- Pin `relate-db==1.5.0` (and `@relate/relate-wasm@1.5.0` for any web page). Never build a committed store with a newer or unreleased Relate, because older binaries cannot open newer stores. For the `relate` CLI, download the v1.5.0 release asset and check it against the release's `SHA256SUMS`, because `install.sh` always fetches the latest release.
+- The core path (`build`, `audit`, `explain`, `show`, `fix`, `evaluate`) must work with no API key. Any LLM feature is optional, reads its key from the environment, and ships a `.env.example`. Never commit a key.
+- Stores are ignored by git (`data/**/*.rl`) and force-added on purpose. `data/davis/blindfold.rl` (10 MB) is committed so that judges can audit without building; rebuild it and re-add it with `git add -f` whenever the graph model or the DAVIS loader changes. The diabetes store (45 MB) stays uncommitted until it can be compacted with the `relate` CLI (`clone`). Keep every committed store under 100 MB; RAM use is about ten times the file size.
 - Never commit raw downloads (`data/raw/` is ignored). Loaders re-download them and verify a SHA-256.
 - No sensitive personal data. For UCI Diabetes 130-US, the spec drops `race`, `gender`, `age`, `weight` and `payer_code` before anything touches the graph. Never add other people's personal data.
-- Avoid hub nodes. Relate 1.5.0 slows two-hop queries sharply once any node has 256 or more relationships (relatedb/relate issue #1163). The split is a `Row` property, never a node. The busiest UCI patient has 40 encounters.
-- The browser (WASM) build cannot open a `.rl` file. A web page must replay a JSON export.
+- Avoid hub nodes and long two-hop expansions. The split is a `Row` property, never a node. Leak queries stay one hop and are joined in Python (see Findings for the timing). Relate issue #1163 (a two-hop slowdown once a node has 256 or more outgoing edges) was fixed on main after 1.5.0.
+- The browser (WASM) build cannot open a `.rl` file. Pages in `docs/` are standalone neo4j-viz HTML written by `blindfold show`.
 - Keep the GitHub topics `relate` (required), `relate-neo4j-hackathon` and `relatedb`.
-- The README keeps the Devpost template sections (one-line pitch, Use case, How it uses Relate, Setup and run, Where the data lives) plus accurate AI-use and new-project disclosures. Report results honestly, including null results.
+- The README keeps the Devpost template sections (one-line pitch, Use case, How it uses Relate, Setup and run, Where the data lives) plus accurate AI-use and new-project disclosures. Every number in it must come from a real run. Report null results honestly.
 
 ## Workflow
 
@@ -32,15 +32,19 @@ It is an entry for the Relate by Neo4j Hackathon on Devpost. Submissions close *
 
 ```bash
 uv sync                                  # .venv with Python 3.12 and pinned deps
-uv run pytest                            # full suite (about 20 s); addopts already has -q,
+uv run pytest                            # 85 tests, about 35 s; addopts already has -q,
                                          # so an extra -q hides the summary line
 uv run ruff check .                      # lint (line length 100)
 
-uv run blindfold build diabetes          # download UCI data (SHA-256 checked), build the store (~45 s)
-uv run blindfold audit                   # count leaking test rows (~11 s)
-uv run blindfold explain <row id>        # shortest path from a test row to training
-uv run blindfold fix --out build/split.csv   # leak-free split, verified on a copy (~18 s)
-uv run blindfold evaluate diabetes       # 5 seeds, random vs leak-free AUC (~5 min)
+uv run blindfold audit                   # default store: data/davis/blindfold.rl (committed)
+uv run blindfold audit --unseen drug     # scenario: only drugs must be new
+uv run blindfold explain "10074640|ABL1p"   # one path per shared entity
+uv run blindfold show "10074640|ABL1p"   # interactive HTML graph in build/
+uv run blindfold fix                     # build/leak_free_split.csv, verified on a copy (~5 s)
+uv run blindfold build davis             # download DAVIS (SHA-256 checked), rebuild the store (~8 s)
+uv run blindfold build diabetes          # download UCI data, build data/diabetes/ (~12 s)
+uv run blindfold evaluate davis          # 5 seeds, both models (~3 min); results/davis.json
+uv run blindfold evaluate diabetes       # 5 seeds, both models (~5 min); results/diabetes.json
 uv run blindfold build csv FILE --id COL --entity COL [--entity COL] --label COL
 ```
 
@@ -49,43 +53,52 @@ uv run blindfold build csv FILE --id COL --entity COL [--entity COL] --label COL
 ```
 src/blindfold/
   spec.py              DatasetSpec (id, entity, label, dropped columns) and prepare()
-  datasets/diabetes.py UCI Diabetes 130-US: fetch (URL + SHA-256), load, SPEC
-  splits.py            random_split (sklearn), components (union-find), grouped_split
+  datasets/            diabetes.py and davis.py (fetch with URL + SHA-256, load, SPEC), download.py
+  splits.py            random_split (sklearn), components (union-find), grouped_split,
+                       partition_split (hold out whole entities, discard bridging rows)
   graph.py             build_store, set_split, connect; graph model in the module docstring
-  audit.py             direct_leaks, hops_to_train (BFS), audit, explain (ANY SHORTEST),
-                       row_components, leak_free_split
-  evaluate.py          compare (random vs leak-free AUC per seed), summarize, make_model
-  cli.py               blindfold build | audit | explain | fix | evaluate
-tests/                 pytest suite; conftest.py holds the 10-row toy graph with a transitive leak
+  audit.py             scenario, leaks, audit, explain (fixed-shape paths), row_components,
+                       leak_free_split
+  evaluate.py          compare (random vs leak-free AUC per seed) for two models: "boosting"
+                       (HistGradientBoosting on features) and "ids" (logistic regression on
+                       one-hot entity ids); summarize
+  show.py              leak_graph and render: neo4j-viz page via relate.viz.to_visualization_graph
+  cli.py               blindfold build | audit | explain | show | fix | evaluate
+tests/                 pytest suite; conftest.py holds the toy graph (transitive leak), the
+                       pair graph and the 6x6 drug-kinase grid
 results/               committed evaluation results (JSON)
-data/                  raw downloads (ignored) and audit stores (ignored until frozen)
+docs/                  GitHub Pages: index.html plus two pages written by `blindfold show`
+data/                  raw downloads (ignored) and audit stores (DAVIS committed)
 ```
 
 ## Graph model (Relate 1.5.0)
 
-- `(:Row {id, split, label})` one node per dataset row; `split` is `train` or `test`.
+- `(:Row {id, split, label})` one node per dataset row; `split` is `train`, `test` or `discard`.
 - `(:Entity {uid, kind, key})` a thing rows belong to: an entity column value (`kind` is the column name, `uid` is `kind:key`) or a `fingerprint` shared by rows with identical feature values.
-- `(:Row)-[:BELONGS_TO]->(:Entity)`, `(:Row)-[:NEAR {similarity}]->(:Row)` for near-duplicates (supported by the audit, not yet produced by a builder), and one `(:Dataset {...})` metadata node.
+- `(:Row)-[:BELONGS_TO]->(:Entity)` and one `(:Dataset {...})` metadata node. `graph.py` can also write `(:Row)-[:NEAR {similarity}]->(:Row)`, but no builder produces it and the scenario audit ignores it.
 - Indexes: `row_id` on `Row.id`, `entity_uid` on `Entity.uid`.
 
 ## Findings so far (keep these in mind)
 
-- UCI Diabetes, random 80/20 split: 8,462 of 20,354 test encounters (41.6%) share a patient with training. The busiest patient has 40 encounters. There are two feature-identical pairs across patients, both inside train. With one entity kind, every leak is direct (one hop), so this dataset cannot show transitive leaks.
-- UCI Diabetes AUC inflation is negligible for this task. Over 5 seeds with gradient boosting, the random split scores 0.676 ± 0.005 and the leak-free split 0.671 ± 0.005, a difference of +0.004 (from -0.001 to +0.013, inside the seed spread). A scratch exploration with logistic regression and one-hot gradient boosting gave gaps from -0.004 to +0.005. Leaked test rows score lower than clean ones (0.575 against 0.697) because of case mix: on seed 0 their patients average 3.9 encounters against 1.1, and their 30-day readmission rate is 19.6% against 4.9%. See `results/diabetes.json`.
+- DAVIS (TDC `davis.tab`, Harvard Dataverse file 5219748, CC0): 68 drugs by 379 kinases, all 25,772 pairs measured; a pair binds when Kd <= 100 nM. Under a random 80/20 split, all 5,155 test pairs share both their drug and their kinase with training. Over 5 seeds, the identity-only model scores AUC 0.869 ± 0.008 on the random split and exactly 0.500 on the leak-free split (inflation +0.369); gradient boosting on crude SMILES and amino-acid descriptors scores 0.897 ± 0.007 against 0.597 ± 0.090 (+0.300, from +0.191 to +0.435).
+- The DAVIS leak-free split (drug and kinase unseen) holds out 22 drugs and 120 kinases: 2,640 test, 11,914 train, 11,218 discarded (44%), test share 0.181 of kept rows. Each seed holds out a different set (56 of 68 drugs appear in at least one seed, none in all five). `--unseen drug` gives 4,927 test pairs and `--unseen kinase` 5,100, with no discards. On a complete grid, holding out a third of each kind gives exactly 20% test and loses four ninths of the pairs, so no leak-free split can do much better.
+- UCI Diabetes, random 80/20 split: 8,462 of 20,354 test encounters (41.6% on seed 0, 41.7% over 5 seeds) share a patient with training. Every leak is direct (one entity kind). Gradient boosting: 0.676 ± 0.005 random against 0.671 ± 0.005 leak-free (+0.004, inside the seed spread). Identity-only model: 0.491 ± 0.006 against 0.500 (-0.009), and 0.537 on leaked rows. Leaked rows score lower than clean ones for boosting (0.575 against 0.697) because of case mix: on seed 0 their patients average 3.9 encounters against 1.1, and their 30-day readmission rate is 19.6% against 4.9%.
 - Native categorical splits overfit 700-level diagnosis codes. `MAX_CATEGORIES = 20` in `evaluate.py` matches a one-hot baseline (AUC 0.670 against 0.672 on seed 0).
-- Scratch spike on DAVIS (TDC `davis.tab`, Harvard Dataverse file 5219748, CC0 on Dataverse): 68 drugs by 379 kinases, all 25,772 pairs measured. Under a random split, 100% of test pairs share both their drug and their kinase with training, and a chemistry-free model using only the two IDs scores AUC 0.84 to 0.87. When neither ID was seen it scores 0.50, and a cold-drug-and-kinase split must discard about 50% of pairs. Pair-input datasets like this one are the graph-native case (Park and Marcotte, Nature Methods 2012).
-- Relate quirks: the Python package has no clone or compact call (use the `relate` CLI `clone` to compact a store). A Python writer locks a store against the CLI. Cosine similarity fails on an all-zero vector. Dataverse downloads redirect to a presigned S3 URL that Python's `urllib` re-encodes into a 403, so a loader must follow the redirect without re-quoting it.
+- Query cost on DAVIS: the two-hop leak pattern expands 1,835,339 (test row, entity, training row) triples and takes 5.9 s; each one-hop audit query takes 0.07 s, and `audit()` takes 0.24 s in process (2.8 s from the CLI).
+- DAVIS in this packaging has no mutant and wild-type pairs of the same kinase (only isoform families such as p38 alpha to delta), and no exact duplicate rows.
+- Relate quirks: the Python package has no clone or compact call (use the `relate` CLI `clone` to compact a store). A Python writer locks a store against the CLI. Cosine similarity fails on an all-zero vector. Dataverse downloads redirect to a presigned S3 URL that Python's `urllib` re-encodes into a 403, so a loader must follow the redirect without re-quoting it. The neo4j-viz standalone page holds an empty placeholder JSON block before the real data block.
 
 ## Status
 
 - [x] Scaffold, licence, agent guide, README
 - [x] Dataset spec and UCI Diabetes 130-US loader with demographic columns dropped
 - [x] Graph build (rows, entities, duplicate fingerprints)
-- [x] Audit (direct and transitive leaks by kind) with shortest-path explanations
-- [x] Leak-free grouped split from connected components, verified by re-audit
-- [x] CLI and real-data run; evaluation of AUC inflation with results JSON
-- [ ] Pair-input dataset (DAVIS) with deployment scenarios (which entity kinds must be unseen) and a split that discards bridging rows when one giant component makes a grouped split impossible
-- [ ] Near-duplicate links from Relate vector search on a dataset where near-duplicates are real
-- [ ] Read-only MCP server and agent skill; agent test with and without Blindfold
-- [ ] Browser explorer (WASM replay) with a parity test against the native engine
-- [ ] Compacted committed stores, demo video and Devpost write-up
+- [x] Scenario audit (direct and transitive leaks by kind) with path explanations
+- [x] Leak-free split: whole components, or whole entities with bridging rows discarded, verified by re-audit
+- [x] CLI and real-data runs; evaluation with an identity-only baseline and results JSON
+- [x] Pair-input dataset (DAVIS) with deployment scenarios
+- [x] Interactive leak graphs (`blindfold show`) published on GitHub Pages
+- [x] DAVIS store committed
+- [ ] Similar-entity links from Relate vector search, and their effect on a cold-kinase split
+- [ ] Agent integration (Relate's read-only MCP server and a Blindfold skill)
+- [ ] Compacted diabetes store, demo video and Devpost write-up
