@@ -11,15 +11,14 @@ weight and payer code are dropped before the data reaches the graph.
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 import tempfile
-import urllib.request
 import zipfile
 from pathlib import Path
 
 import pandas as pd
 
+from blindfold.datasets.download import download
 from blindfold.spec import DatasetSpec, prepare
 
 URL = (
@@ -46,15 +45,12 @@ def fetch(raw_dir: Path | str, url: str = URL, sha256: str = SHA256) -> Path:
         return csv_path
     raw_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp) / "dataset.zip"
-        with urllib.request.urlopen(url) as response, archive.open("wb") as out:
-            shutil.copyfileobj(response, out)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        if digest != sha256:
-            raise ValueError(f"checksum mismatch for {url}: got {digest}, expected {sha256}")
+        archive = download(url, sha256, Path(tmp) / "dataset.zip")
+        partial = Path(tmp) / CSV_NAME
         with zipfile.ZipFile(archive) as zipped:
-            with zipped.open(CSV_NAME) as source, csv_path.open("wb") as target:
+            with zipped.open(CSV_NAME) as source, partial.open("wb") as target:
                 shutil.copyfileobj(source, target)
+        shutil.move(partial, csv_path)
     return csv_path
 
 
