@@ -8,10 +8,14 @@ __pycache__/
 dist/
 
 # Data: raw downloads and scratch stores are rebuilt by `blindfold build`.
-# The committed audit store lives in data/<dataset>/ and is NOT ignored.
 data/raw/
 build/
 *.rl.tmp
+
+# Audit stores are rebuilt by `blindfold build`. The final, compacted store is
+# force-added (git add -f) once the graph model is frozen, so that rebuilds during
+# development do not add a new 45 MB blob to the history each time.
+data/**/*.rl
 
 # Relate lock and writer files (directory and vault stores)
 .relate.lock
