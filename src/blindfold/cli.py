@@ -1,4 +1,4 @@
-"""Command line interface: `blindfold build | audit | explain | show | fix | evaluate`."""
+"""Command line interface: `blindfold build | audit | explain | show | fix | evaluate | mcp`."""
 
 from __future__ import annotations
 
@@ -19,12 +19,21 @@ import relate
 import sklearn
 
 import blindfold
-from blindfold.audit import AuditReport, audit, explain, leak_free_split, leaks, scenario
+from blindfold.audit import (
+    AuditReport,
+    audit,
+    explain,
+    leak_free_split,
+    leaks,
+    scenario,
+    verify_split,
+)
 from blindfold.datasets import davis, diabetes
+from blindfold.datasets.custom import load_csv
 from blindfold.evaluate import ID_MODEL_PARAMS, MODEL_PARAMS, MODELS, compare, summarize
 from blindfold.graph import build_store, connect, set_split
 from blindfold.show import render
-from blindfold.spec import DatasetSpec, prepare
+from blindfold.spec import DatasetSpec
 from blindfold.splits import DISCARD, TEST, TRAIN, random_split
 
 DEFAULT_STORE = Path("data/davis/blindfold.rl")
@@ -45,23 +54,17 @@ def default_store(name: str) -> Path:
 
 
 def _load_csv(args: argparse.Namespace) -> Loaded:
-    df = pd.read_csv(args.csv, low_memory=False)
-    spec = DatasetSpec(
-        name=Path(args.csv).stem,
-        id_column=args.id,
-        entity_columns=tuple(args.entity),
-        label_column=args.label,
-        drop_columns=tuple(args.drop),
-    )
-    split_column = getattr(args, "split_column", None)
-    if not split_column:
-        return prepare(df, spec), spec, None
-    sides = df.pop(split_column).astype(str).str.lower()
-    bad = sorted(set(sides) - {TRAIN, TEST})
-    if bad:
-        raise SystemExit(f"split column has values other than train/test: {bad[:5]}")
-    df = prepare(df, spec)
-    return df, spec, dict(zip(df[spec.id_column], sides, strict=True))
+    try:
+        return load_csv(
+            args.csv,
+            args.id,
+            args.entity,
+            label_column=args.label,
+            drop_columns=args.drop,
+            split_column=getattr(args, "split_column", None),
+        )
+    except ValueError as err:
+        raise SystemExit(str(err)) from err
 
 
 def _load_diabetes(args: argparse.Namespace) -> Loaded:
@@ -176,6 +179,13 @@ def _show(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp(args: argparse.Namespace) -> int:
+    from blindfold.mcp_server import server  # imported here so other commands start fast
+
+    server.run()
+    return 0
+
+
 def _fix(args: argparse.Namespace) -> int:
     with connect(args.store, read_only=True) as db:
         split = leak_free_split(db, args.test_size, args.seed, args.unseen)
@@ -186,12 +196,7 @@ def _fix(args: argparse.Namespace) -> int:
         f"Wrote {args.out}: {counts[TEST]} test, {counts[TRAIN]} train and "
         f"{counts[DISCARD]} discarded rows, out of {len(split)}"
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        copy = Path(tmp) / "verify.rl"
-        shutil.copyfile(args.store, copy)
-        with connect(copy) as db:
-            set_split(db, split)
-            report = audit(db, args.unseen)
+    report = verify_split(args.store, split, args.unseen)
     print(f"Verified on a copy: {report.leaking} test rows can reach the training set")
     return 0
 
@@ -327,6 +332,9 @@ def parser() -> argparse.ArgumentParser:
     fix.add_argument("--test-size", type=float, default=0.2)
     fix.add_argument("--seed", type=int, default=0)
     fix.set_defaults(handler=_fix)
+
+    serve = sub.add_parser("mcp", help="serve the audit tools to a coding agent (MCP over stdio)")
+    serve.set_defaults(handler=_mcp)
 
     for sp in (aud, exp, show, fix):
         sp.add_argument("--store", type=Path, default=DEFAULT_STORE)

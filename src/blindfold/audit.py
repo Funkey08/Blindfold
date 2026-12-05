@@ -19,13 +19,16 @@ Rows whose split is "discard" are neither trained on nor tested.
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path as FilePath
 
 import relate
 
-from blindfold.graph import BATCH, FINGERPRINT
+from blindfold.graph import BATCH, FINGERPRINT, connect, set_split
 from blindfold.splits import (
     DISCARD,
     TEST,
@@ -356,3 +359,15 @@ def leak_free_split(
     units = {unit: members.get(unit, {}) for unit in set(unit_of.values())}
     sides = partition_split(units, Counter(unit_of.values()), test_size=test_size, seed=seed)
     return {row: sides[unit_of[row]] for row in rows}
+
+
+def verify_split(
+    store: FilePath | str, split: Mapping[str, str], unseen: Sequence[str] | None = None
+) -> AuditReport:
+    """Audit `split` on a temporary copy of the store, leaving the store itself untouched."""
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = FilePath(tmp) / "verify.rl"
+        shutil.copyfile(store, copy)
+        with connect(copy) as db:
+            set_split(db, split)
+            return audit(db, unseen)
