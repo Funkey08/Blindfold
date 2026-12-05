@@ -27,7 +27,11 @@ from sklearn.preprocessing import OrdinalEncoder
 from blindfold.spec import DatasetSpec
 from blindfold.splits import TEST, grouped_split, random_split
 
-MAX_CATEGORIES = 250  # gradient boosting bins categories into at most 255 codes
+# Native categorical splits overfit high-cardinality codes (UCI Diabetes has about 700
+# diagnosis codes per column). Keeping the 19 most frequent levels per column plus one
+# "infrequent" level scored AUC 0.670 on seed 0, against 0.637 with 250 levels and
+# 0.672 for a one-hot encoding with min_frequency=20.
+MAX_CATEGORIES = 20
 MODEL_PARAMS = {"max_iter": 300, "learning_rate": 0.05, "early_stopping": False}
 
 
