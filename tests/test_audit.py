@@ -1,7 +1,24 @@
 import pytest
 
-from blindfold.audit import audit, direct_leaks, explain, hops_to_train, leak_free_split
+from blindfold.audit import (
+    audit,
+    direct_leaks,
+    explain,
+    hops_to_train,
+    leak_free_split,
+    row_components,
+)
 from blindfold.graph import connect, set_split
+
+
+def test_row_components_group_rows_that_any_path_connects(store):
+    with connect(store, read_only=True) as db:
+        comp = row_components(db)
+    assert set(comp) == {f"r{i}" for i in range(1, 11)}
+    assert comp["r7"] == comp["r8"] == comp["r9"]
+    assert comp["r3"] == comp["r6"]
+    assert comp["r1"] == comp["r2"]
+    assert len({comp[r] for r in ["r1", "r3", "r4", "r7", "r10"]}) == 5
 
 
 def test_direct_leaks_are_counted_per_entity_kind(store):

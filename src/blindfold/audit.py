@@ -168,11 +168,11 @@ def explain(db: relate.Connection, row_id: str) -> Path | None:
     return Path(nodes=nodes, rels=list(r["rels"]))
 
 
-def leak_free_split(db: relate.Connection, test_size: float = 0.2, seed: int = 0) -> dict[str, str]:
-    """A split that keeps every connected group of rows on one side.
+def row_components(db: relate.Connection) -> dict[str, int]:
+    """Number every row by its connected group: rows joined by any chain of links share one.
 
-    Rows are linked through shared entities and near-duplicate edges; whole
-    connected components go to test, so no path can join test to training.
+    Links are shared entities and near-duplicate edges. Two rows in the same group
+    are connected by some path, so a leak-free split must keep each group whole.
     """
     rows = _ids(db, "MATCH (r:Row) RETURN r.id AS id")
     links = [
@@ -186,6 +186,14 @@ def leak_free_split(db: relate.Connection, test_size: float = 0.2, seed: int = 0
         for n in db.execute("MATCH (a:Row)-[:NEAR]->(b:Row) RETURN a.id AS a, b.id AS b").fetchall()
     ]
     component = components(rows, links)
-    split = grouped_split({row: component[row] for row in rows}, test_size=test_size, seed=seed)
+    return {row: component[row] for row in rows}
+
+
+def leak_free_split(db: relate.Connection, test_size: float = 0.2, seed: int = 0) -> dict[str, str]:
+    """A split that keeps every connected group of rows on one side.
+
+    Whole groups go to test, so no path can join a test row to a training row.
+    """
+    split = grouped_split(row_components(db), test_size=test_size, seed=seed)
     assert set(split.values()) <= {TRAIN, TEST}
     return split
