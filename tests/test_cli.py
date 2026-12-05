@@ -87,3 +87,46 @@ def test_build_diabetes_uses_an_already_downloaded_csv(tmp_path, capsys):
     store = tmp_path / "diabetes.rl"
     assert main(["build", "diabetes", "--raw", str(raw), "--out", str(store)]) == 0
     assert store.exists()
+
+
+MEMO = ["--id", "row", "--entity", "group", "--label", "y"]
+FAST = ["--max-iter", "40", "--learning-rate", "0.3"]
+
+
+def build_memo(tmp_path):
+    from tests.test_evaluate import memorizable
+
+    df, _ = memorizable(big_groups=10, singletons=100)
+    csv = tmp_path / "memo.csv"
+    df.to_csv(csv, index=False)
+    store = tmp_path / "memo.rl"
+    assert main(["build", "csv", str(csv), *MEMO, "--out", str(store)]) == 0
+    return csv, store
+
+
+def test_evaluate_csv_writes_a_results_file(tmp_path, capsys):
+    csv, store = build_memo(tmp_path)
+    out = tmp_path / "results" / "memo.json"
+    capsys.readouterr()
+    code = main([
+        "evaluate", "csv", str(csv), *MEMO, "--store", str(store),
+        "--seeds", "2", "--out", str(out), *FAST,
+    ])
+    assert code == 0
+    report = json.loads(out.read_text())
+    assert report["seeds"] == 2
+    assert report["dataset"] == "memo"
+    assert report["model"]["params"]["max_iter"] == 40
+    printed = capsys.readouterr().out
+    assert "random row split" in printed and "leak-free split" in printed
+
+
+def test_evaluate_refuses_a_store_built_from_other_data(tmp_path, capsys):
+    csv, _ = build_memo(tmp_path)
+    toy_store = build_toy(tmp_path)
+    code = main([
+        "evaluate", "csv", str(csv), *MEMO, "--store", str(toy_store),
+        "--out", str(tmp_path / "x.json"), *FAST,
+    ])
+    assert code == 2
+    assert "different data" in capsys.readouterr().err
