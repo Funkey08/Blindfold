@@ -4,7 +4,7 @@
 
 Blindfold puts a dataset's rows and the things they belong to (patients, drugs, proteins, exact copies) into an embedded [Relate](https://github.com/relatedb/relate) graph. It finds every test row that can reach the training set, explains each one as a path, writes a split that closes every path, and measures how much the leak changed the score.
 
-**See it without installing anything:** [interactive leak graphs](https://funkey08.github.io/Blindfold/), drawn with Relate's neo4j-viz helper.
+**See it without installing anything:** the [two-minute demo video](https://funkey08.github.io/Blindfold/demo.mp4) and the [interactive leak graphs](https://funkey08.github.io/Blindfold/), drawn with Relate's neo4j-viz helper.
 
 > Built for the [Relate by Neo4j Hackathon](https://relate.devpost.com) (December 2026). Everything below is implemented and tested unless it is marked as planned.
 
@@ -185,7 +185,28 @@ The table at the top holds the headline. Three details matter:
 - The leak-free split holds out 22 drugs and 120 kinases. It keeps 2,640 test pairs (18% of the kept pairs) and 11,914 training pairs, and discards 11,218 (44%). On a complete grid like DAVIS, no leak-free split can do much better: test pairs may use only held-out drugs and kinases, training pairs neither, so every pair that mixes the two sides is lost. Holding out exactly a third of each gives a 20% test share and loses four ninths of the pairs.
 - The realistic model's leak-free AUC varies from seed to seed (0.597 ± 0.090, inflation from +0.191 to +0.435), because each seed holds out a different set of only 22 drugs: 56 of the 68 drugs are held out by at least one seed, and none by all five.
 
-`fix --unseen drug` and `fix --unseen kinase` need no discards: they move whole drugs (4,927 test pairs) or whole kinases (5,100 test pairs) to the test set.
+### DAVIS: the answer depends on what will be new
+
+The same data gives a different honest score for each deployment scenario (`evaluate davis --unseen ...`, saved in `results/davis-new-drugs.json` and `results/davis-new-kinases.json`). Every row of this table is scored against the same random-split AUC: 0.869 for the identity-only model and 0.897 for gradient boosting.
+
+| Scenario, 5 seeds | Leak-free test pairs | Discarded | Identity-only AUC | Gradient boosting AUC | Boosting inflation |
+|---|---|---|---|---|---|
+| New kinases, known drugs | 5,100 | 0 | 0.816 ± 0.012 | 0.853 ± 0.014 | +0.044 |
+| New drugs, known kinases | 4,927 | 0 | 0.694 ± 0.044 | 0.751 ± 0.056 | +0.145 |
+| New drugs and new kinases | 2,640 | 11,218 | 0.500 ± 0.000 | 0.597 ± 0.090 | +0.300 |
+
+The drug carries most of the signal: a model that knows only the drug's identity still scores 0.816 on new kinases, because inhibitors differ enormously in how many kinases they bind (from none to 59% of the 379; the median drug binds 3%). A random split is close to honest for screening known drugs against new kinases, and far from honest for new drugs. Only `fix` with both kinds unseen has to discard pairs.
+
+### Do similar kinases leak? Not measurably
+
+Holding out whole kinases still leaves siblings in training: AKT2 may be held out while AKT1 and AKT3 are not. `experiments/similar_kinases.py` embeds each kinase sequence as 3-mer counts, joins kinases whose cosine similarity reaches a threshold into families (at 0.5, 99 of the 379 kinases form 43 families such as AKT1 to AKT3, JNK1 to JNK3 and the four CAMK2 isoforms), and compares a cold-kinase split that holds out single kinases with one that holds out whole families (gradient boosting, 10 seeds, `results/similar_kinases.json`):
+
+| Similarity threshold | Single kinases held out | Whole families held out | Difference |
+|---|---|---|---|
+| cosine >= 0.5 | 0.840 ± 0.017 | 0.842 ± 0.018 | -0.002 ± 0.030 |
+| cosine >= 0.4 | 0.840 ± 0.017 | 0.838 ± 0.016 | +0.003 ± 0.028 |
+
+Test kinases with a sibling in training do score higher within the single-kinase split (0.899 against 0.827 at 0.5), but, as with the diabetes subgroups, that compares different kinases. The whole-split comparison shows no inflation, so Blindfold does not add similarity links to the graph.
 
 ### UCI Diabetes 130-US (scenario: new patients)
 
@@ -206,13 +227,15 @@ Within the random split, leaked encounters score lower than clean ones for the r
 | `data/diabetes/blindfold.rl` (45 MB) | the diabetes audit store, written by `build diabetes` | not yet: it will be committed once compacted |
 | `data/raw/<dataset>/` | the downloads, re-fetched and checksum-verified by `build` and `evaluate` | no |
 | `results/<dataset>.json` | evaluation results: every seed, every metric, model settings and versions | yes |
-| `docs/` | the interactive leak graphs served by GitHub Pages | yes |
+| `docs/` | GitHub Pages: the interactive leak graphs and the demo video | yes |
+| `experiments/` | one-off experiments that write to `results/` | yes |
 | `build/` | scratch outputs such as split CSVs and `show` pages | no |
 
 ## Planned
 
-- **An agent skill and Relate's MCP server**, so a coding agent audits its own split before it reports a score.
-- **Near-duplicate links from Relate vector search**, on a dataset where near-duplicates are real (neither DAVIS nor UCI Diabetes has any).
+- **A measured agent test**: the same modelling task given to a coding agent with and without the Blindfold tools, scored by how close its reported AUC is to the leak-free AUC.
+- **Near-duplicate links from Relate vector search**, on a dataset where near-duplicates are real. Neither DAVIS nor UCI Diabetes has exact or near copies, and similar kinases did not matter (see above).
+- **A compacted diabetes store** committed next to the DAVIS store.
 
 ## Data and licences
 
@@ -224,4 +247,5 @@ Blindfold's code is released under the MIT licence (see `LICENSE`).
 ## Disclosures
 
 - **New project.** Blindfold was started on December 4, 2026, during the contest period. No earlier code is reused.
-- **AI use.** The code and documentation are written with AI assistance (Anthropic Claude through the Hermes agent), directed and reviewed by the author.
+- **AI use.** The code and documentation are written with AI assistance (Anthropic Claude through the Hermes agent), directed and reviewed by the author. The demo video's narration is synthesized speech (Microsoft Edge text-to-speech), and its terminal frames are rendered from the real output of the commands shown.
+- **Built with.** Relate 1.5.0 (embedded Python API, single-file store, Cypher, `relate.viz`), neo4j-viz, the MCP Python SDK, pandas, NumPy, scikit-learn, uv, pytest and ruff.

@@ -1,0 +1,239 @@
+{
+  "dataset": "davis",
+  "rows": 25772,
+  "test_size": 0.2,
+  "unseen": [
+    "kinase"
+  ],
+  "models": {
+    "boosting": {
+      "description": "gradient boosting on the features",
+      "params": {
+        "max_iter": 300,
+        "learning_rate": 0.05,
+        "early_stopping": false
+      },
+      "seeds": 5,
+      "leaking_share": {
+        "mean": 1.0,
+        "sd": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "random_auc": {
+        "mean": 0.8968123298830903,
+        "sd": 0.006790037854450462,
+        "min": 0.8862159652552702,
+        "max": 0.9049874261129686
+      },
+      "leaked_auc": {
+        "mean": 0.8968123298830903,
+        "sd": 0.006790037854450462,
+        "min": 0.8862159652552702,
+        "max": 0.9049874261129686
+      },
+      "clean_auc": null,
+      "leak_free_auc": {
+        "mean": 0.8530745151565098,
+        "sd": 0.013517583162891691,
+        "min": 0.8303678237961333,
+        "max": 0.8657218381356984
+      },
+      "inflation": {
+        "mean": 0.04373781472658052,
+        "sd": 0.019575721417889522,
+        "min": 0.02049412711957188,
+        "max": 0.07461960231683529
+      },
+      "per_seed": [
+        {
+          "model": "boosting",
+          "seed": 0,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8968352450469239,
+          "leaked_auc": 0.8968352450469239,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8527235303398707,
+          "inflation": 0.04411171470705322
+        },
+        {
+          "model": "boosting",
+          "seed": 1,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8991130373311889,
+          "leaked_auc": 0.8991130373311889,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8575583423275449,
+          "inflation": 0.04155469500364395
+        },
+        {
+          "model": "boosting",
+          "seed": 2,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8862159652552702,
+          "leaked_auc": 0.8862159652552702,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8657218381356984,
+          "inflation": 0.02049412711957188
+        },
+        {
+          "model": "boosting",
+          "seed": 3,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.9049874261129686,
+          "leaked_auc": 0.9049874261129686,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8303678237961333,
+          "inflation": 0.07461960231683529
+        },
+        {
+          "model": "boosting",
+          "seed": 4,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8969099756690997,
+          "leaked_auc": 0.8969099756690997,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8590010411833015,
+          "inflation": 0.03790893448579824
+        }
+      ]
+    },
+    "ids": {
+      "description": "identity-only logistic regression on one-hot entity ids",
+      "params": {
+        "C": 1.0,
+        "max_iter": 2000
+      },
+      "seeds": 5,
+      "leaking_share": {
+        "mean": 1.0,
+        "sd": 0.0,
+        "min": 1.0,
+        "max": 1.0
+      },
+      "random_auc": {
+        "mean": 0.869332874812029,
+        "sd": 0.008115841998957646,
+        "min": 0.855203155436887,
+        "max": 0.8755591172742967
+      },
+      "leaked_auc": {
+        "mean": 0.869332874812029,
+        "sd": 0.008115841998957646,
+        "min": 0.855203155436887,
+        "max": 0.8755591172742967
+      },
+      "clean_auc": null,
+      "leak_free_auc": {
+        "mean": 0.8157530606774681,
+        "sd": 0.011653876833165999,
+        "min": 0.8029910314994971,
+        "max": 0.8291741131286299
+      },
+      "inflation": {
+        "mean": 0.05357981413456088,
+        "sd": 0.017181170722245512,
+        "min": 0.028120820147589987,
+        "max": 0.0691513664547243
+      },
+      "per_seed": [
+        {
+          "model": "ids",
+          "seed": 0,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8733263816475495,
+          "leaked_auc": 0.8733263816475495,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8291741131286299,
+          "inflation": 0.044152268518919624
+        },
+        {
+          "model": "ids",
+          "seed": 1,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8721423979542214,
+          "leaked_auc": 0.8721423979542214,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8029910314994971,
+          "inflation": 0.0691513664547243
+        },
+        {
+          "model": "ids",
+          "seed": 2,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.855203155436887,
+          "leaked_auc": 0.855203155436887,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.827082335289297,
+          "inflation": 0.028120820147589987
+        },
+        {
+          "model": "ids",
+          "seed": 3,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8755591172742967,
+          "leaked_auc": 0.8755591172742967,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8096085172304353,
+          "inflation": 0.06595060004386144
+        },
+        {
+          "model": "ids",
+          "seed": 4,
+          "test_rows": 5155,
+          "leaking_share": 1.0,
+          "random_auc": 0.8704333217471903,
+          "leaked_auc": 0.8704333217471903,
+          "clean_auc": null,
+          "leak_free_test_rows": 5100,
+          "leak_free_train_rows": 20672,
+          "leak_free_discarded": 0,
+          "leak_free_auc": 0.8099093062394813,
+          "inflation": 0.06052401550770903
+        }
+      ]
+    }
+  },
+  "versions": {
+    "blindfold": "0.1.0",
+    "relate": "1.5.0",
+    "scikit-learn": "1.9.1"
+  },
+  "created": "2026-12-07T02:22:18+00:00"
+}
