@@ -20,6 +20,9 @@
 <p class="lede">Before you trust a test score, see every path by which your test data reached your training data.</p>
 <p>Blindfold loads a dataset's rows and the things they belong to (patients, drugs, proteins, exact copies) into an embedded <a href="https://github.com/relatedb/relate">Relate</a> graph, finds every test row that can reach the training set, explains each one as a path, and writes a split that closes every path. These pages were drawn with Relate's own neo4j-viz helper. Drag, zoom and click the nodes.</p>
 
+<video controls preload="metadata" src="demo.mp4" style="width:100%;border-radius:10px;margin:8px 0 6px"></video>
+<p style="margin-top:0;color:#60646c">Two-minute demo: audit, explain, show, fix, evaluate and the MCP tools on the committed DAVIS store.</p>
+
 <div class="card">
   <a href="davis-leak.html">A drug and kinase pair that leaks twice</a>
   <p>In the DAVIS binding data, every drug was measured against every kinase. Under a random split, every test pair shares its drug and its kinase with training. Red is the test pair, blue are training pairs, green is the drug and purple the kinase.</p>
@@ -36,6 +39,7 @@
   <tr><td>model that only knows the two IDs</td><td>AUC 0.869</td><td>AUC 0.500</td></tr>
   <tr><td>gradient boosting on simple drug and kinase descriptors</td><td>AUC 0.897</td><td>AUC 0.597</td></tr>
 </table>
-<p>Source, results and a two-minute quick start: <a href="https://github.com/Funkey08/Blindfold">github.com/Funkey08/Blindfold</a>.</p>
+<p>The honest score depends on what will be new: gradient boosting scores 0.853 on new kinases, 0.751 on new drugs and 0.597 when both are new, against 0.897 on a random split.</p>
+<p>Source, results and a quick start: <a href="https://github.com/Funkey08/Blindfold">github.com/Funkey08/Blindfold</a>.</p>
 </body>
 </html>
