@@ -1,0 +1,271 @@
+{
+  "experiment": "similar kinases under a cold-kinase split of DAVIS",
+  "runs": [
+    {
+      "threshold": 0.5,
+      "kinases": 379,
+      "families": 323,
+      "kinases_in_multi_member_families": 99,
+      "largest_family": 4,
+      "single_auc": {
+        "mean": 0.8403228225521799,
+        "sd": 0.017279879004218467
+      },
+      "family_auc": {
+        "mean": 0.841847220581179,
+        "sd": 0.018202182759808755
+      },
+      "gap_single_minus_family": {
+        "mean": -0.001524398028999252,
+        "sd": 0.03035679786430054
+      },
+      "near_share": {
+        "mean": 0.2118421052631579,
+        "sd": 0.01575288157549822
+      },
+      "near_auc": {
+        "mean": 0.8990228376199203,
+        "sd": 0.02395328247968013
+      },
+      "far_auc": {
+        "mean": 0.8271878471753119,
+        "sd": 0.020829094183178534
+      },
+      "per_seed": [
+        {
+          "seed": 0,
+          "single_auc": 0.8636443597233622,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.9289420368631713,
+          "far_auc": 0.8466566764053747,
+          "family_auc": 0.8594388763546609,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 1,
+          "single_auc": 0.8520720108695652,
+          "single_test_rows": 5168,
+          "near_share": 0.23684210526315788,
+          "near_auc": 0.8666745945352591,
+          "far_auc": 0.8496454225060239,
+          "family_auc": 0.826331519072702,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 2,
+          "single_auc": 0.854658270477245,
+          "single_test_rows": 5168,
+          "near_share": 0.23684210526315788,
+          "near_auc": 0.8917017887599904,
+          "far_auc": 0.8424173791593529,
+          "family_auc": 0.8255839382394102,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 3,
+          "single_auc": 0.8173573582337926,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.8992508748906387,
+          "far_auc": 0.7975345180126057,
+          "family_auc": 0.8400008860225283,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 4,
+          "single_auc": 0.8469200927689905,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.9137019230769231,
+          "far_auc": 0.8336184312349534,
+          "family_auc": 0.8474254051588853,
+          "family_test_rows": 5236
+        },
+        {
+          "seed": 5,
+          "single_auc": 0.8316574800408147,
+          "single_test_rows": 5168,
+          "near_share": 0.18421052631578946,
+          "near_auc": 0.9076005961251862,
+          "far_auc": 0.8151942697638604,
+          "family_auc": 0.8453392249446615,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 6,
+          "single_auc": 0.8612514880482076,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.8825919169239406,
+          "far_auc": 0.8558979926153207,
+          "family_auc": 0.8052915471156751,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 7,
+          "single_auc": 0.8225802711449605,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.8613734450368115,
+          "far_auc": 0.8122024066131972,
+          "family_auc": 0.8534670552140837,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 8,
+          "single_auc": 0.8298092658836479,
+          "single_test_rows": 5168,
+          "near_share": 0.19736842105263158,
+          "near_auc": 0.9054436090225564,
+          "far_auc": 0.813828823764553,
+          "family_auc": 0.866173550948845,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 9,
+          "single_auc": 0.8232776283312121,
+          "single_test_rows": 5168,
+          "near_share": 0.21052631578947367,
+          "near_auc": 0.9329475909647269,
+          "far_auc": 0.8048825516778771,
+          "family_auc": 0.8494202027403388,
+          "family_test_rows": 5168
+        }
+      ]
+    },
+    {
+      "threshold": 0.4,
+      "kinases": 379,
+      "families": 278,
+      "kinases_in_multi_member_families": 171,
+      "largest_family": 5,
+      "single_auc": {
+        "mean": 0.8403228225521799,
+        "sd": 0.017279879004218467
+      },
+      "family_auc": {
+        "mean": 0.8377932218225823,
+        "sd": 0.01640242046709983
+      },
+      "gap_single_minus_family": {
+        "mean": 0.0025296007295975585,
+        "sd": 0.028260163996254358
+      },
+      "near_share": {
+        "mean": 0.38026315789473686,
+        "sd": 0.060915984405146194
+      },
+      "near_auc": {
+        "mean": 0.8836343499868404,
+        "sd": 0.02249810044145672
+      },
+      "far_auc": {
+        "mean": 0.8181160113654675,
+        "sd": 0.026245858435392223
+      },
+      "per_seed": [
+        {
+          "seed": 0,
+          "single_auc": 0.8636443597233622,
+          "single_test_rows": 5168,
+          "near_share": 0.35526315789473684,
+          "near_auc": 0.9171797199526835,
+          "far_auc": 0.836267310991172,
+          "family_auc": 0.811709138439667,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 1,
+          "single_auc": 0.8520720108695652,
+          "single_test_rows": 5168,
+          "near_share": 0.42105263157894735,
+          "near_auc": 0.8533002340493303,
+          "far_auc": 0.8502118707738543,
+          "family_auc": 0.8124386691594964,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 2,
+          "single_auc": 0.854658270477245,
+          "single_test_rows": 5168,
+          "near_share": 0.5,
+          "near_auc": 0.8733707618938296,
+          "far_auc": 0.838498427826283,
+          "family_auc": 0.8474083157508762,
+          "family_test_rows": 5236
+        },
+        {
+          "seed": 3,
+          "single_auc": 0.8173573582337926,
+          "single_test_rows": 5168,
+          "near_share": 0.34210526315789475,
+          "near_auc": 0.8936120789779327,
+          "far_auc": 0.7826873647186149,
+          "family_auc": 0.8516251140677986,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 4,
+          "single_auc": 0.8469200927689905,
+          "single_test_rows": 5168,
+          "near_share": 0.32894736842105265,
+          "near_auc": 0.8897487834084945,
+          "far_auc": 0.8284627600926572,
+          "family_auc": 0.8571442539063062,
+          "family_test_rows": 5236
+        },
+        {
+          "seed": 5,
+          "single_auc": 0.8316574800408147,
+          "single_test_rows": 5168,
+          "near_share": 0.2894736842105263,
+          "near_auc": 0.8937817749778957,
+          "far_auc": 0.8062376716662325,
+          "family_auc": 0.8499222743672271,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 6,
+          "single_auc": 0.8612514880482076,
+          "single_test_rows": 5168,
+          "near_share": 0.3684210526315789,
+          "near_auc": 0.8865453257529761,
+          "far_auc": 0.8489877383931863,
+          "family_auc": 0.8346137024853105,
+          "family_test_rows": 5236
+        },
+        {
+          "seed": 7,
+          "single_auc": 0.8225802711449605,
+          "single_test_rows": 5168,
+          "near_share": 0.40789473684210525,
+          "near_auc": 0.840892167677882,
+          "far_auc": 0.8094191511835714,
+          "family_auc": 0.8257858252364371,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 8,
+          "single_auc": 0.8298092658836479,
+          "single_test_rows": 5168,
+          "near_share": 0.35526315789473684,
+          "near_auc": 0.8863299546252927,
+          "far_auc": 0.8031017229438453,
+          "family_auc": 0.8495610791563954,
+          "family_test_rows": 5168
+        },
+        {
+          "seed": 9,
+          "single_auc": 0.8232776283312121,
+          "single_test_rows": 5168,
+          "near_share": 0.4342105263157895,
+          "near_auc": 0.9015826985520861,
+          "far_auc": 0.777286095065259,
+          "family_auc": 0.8377238456563082,
+          "family_test_rows": 5168
+        }
+      ]
+    }
+  ]
+}
